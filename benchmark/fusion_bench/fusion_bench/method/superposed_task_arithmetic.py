@@ -33,7 +33,6 @@ class SuperposedTaskArithmeticAlgorithm(
             pretrained_model = modelpool.load_model("_pretrained_")
 
         # Calculate the task vector superposition
-        retrieval_context = {}
         task_vectors = {}
         models = {}
         for model_name in modelpool.model_names:
@@ -43,13 +42,10 @@ class SuperposedTaskArithmeticAlgorithm(
                 model.state_dict(keep_vars=True),
                 pretrained_model.state_dict(keep_vars=True),
             )
-
-            state_dict = state_dict_add(pretrained_model.state_dict(keep_vars=True), task_vector)
             task_vectors[model_name] = task_vector
         
         with self.profile("superpose weights"):
-            # retrieved_task_vectors = self._compress_and_retrieve(task_vectors)
-            retrieved_task_vectors = task_vectors
+            retrieved_task_vectors = self._compress_and_retrieve(task_vectors)
         with self.profile("retrieve models"):
             for model_name in modelpool.model_names:
                 retrieved_task_vector = state_dict_mul(retrieved_task_vectors[model_name], self.config.scaling_factor)
@@ -71,14 +67,33 @@ class SuperposedTaskArithmeticAlgorithm(
         retrieval_models = deepcopy(state_dicts)
 
         # compress
+        target_layers = self.config.target_layer # e.g. ["mlp_w", "attn_w"]
         if self.config.mode == "random_binary_diagonal_matrix":
             for layer in layers:
                 shape = state_dicts[models[0]][layer].shape
                 compressed_layer = None
+
+                mlp_flag = 'mlp' in layer
+                bias_flag = 'bias' in layer
+                attn_flag = 'attn' in layer
+                target_flags = []
+                for target_layer in target_layers:
+                    if target_layer == "mlp_w":
+                        target_flags.append(mlp_flag and not bias_flag)
+                    elif target_layer == "attn_w":
+                        target_flags.append(attn_flag and not bias_flag)
+                    else:
+                        raise ValueError(f"Unsupported target layer: {target_layer}")
+                target_flag = any(target_flags)
+
                 for model in models:
-                    if 'mlp' in layer and 'bias' not in layer:
+                    if target_flag:
+                        numpy_state = np.random.get_state()
+                        np.random.seed(self.config.random_seed)
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
                         context = torch.from_numpy(context)
+                        np.random.set_state(numpy_state)
+                        
                         retrieval_context[model][layer] = context
                         if compressed_layer is None:
                             compressed_layer = state_dicts[model][layer] * context
