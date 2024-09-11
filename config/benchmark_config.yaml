@@ -1,0 +1,19 @@
+models:
+  - name: bert-base-uncased
+    type: pretrained
+  - name: merged-model
+    type: merged
+    base_model: bert-base-uncased
+    merging_method: task_arithmetic
+
+datasets:
+  - glue/mrpc
+  - glue/qqp
+
+evaluation:
+  metric: accuracy
+
+statistical_tests:
+  enabled: false
+  baseline_model: bert-base-uncased
+  alpha: 0.05

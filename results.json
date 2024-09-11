@@ -1,0 +1,290 @@
+[
+  {
+    "model": "ViT-B-32",
+    "dataset": "SUN397",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 65.25066626439381,
+    "top1_std": 0.04808380585460727
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 63.303071757244126,
+    "top1_std": 0.1794273229386536
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 70.78730158730157,
+    "top1_std": 0.06552307123984398
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 73.37037037037038,
+    "top1_std": 0.27715980642769855
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 56.12630608481868,
+    "top1_std": 0.23282210457696056
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 46.50989707046714,
+    "top1_std": 0.11290922229596694
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 80.244,
+    "top1_std": 0.15666524822052746
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.1,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 49.52127659574468,
+    "top1_std": 0.2046317453369305
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SUN397",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 69.46145723336852,
+    "top1_std": 0.11375327136060887
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 68.43676159681632,
+    "top1_std": 0.18562972920826068
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 83.82857142857144,
+    "top1_std": 0.1314301050443467
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 92.62222222222223,
+    "top1_std": 0.3758118783397275
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 86.4236324523663,
+    "top1_std": 0.45541493762406676
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 78.98970704671416,
+    "top1_std": 0.6245138984998175
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 97.70999999999998,
+    "top1_std": 0.07127411872482178
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.3,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 58.91489361702128,
+    "top1_std": 0.25531914893616914
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SUN397",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 70.02866193996078,
+    "top1_std": 0.24507711479725308
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 68.35468225345106,
+    "top1_std": 0.3475574290768314
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 88.32380952380952,
+    "top1_std": 0.2196219753197193
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 96.74814814814813,
+    "top1_std": 0.2674884457076703
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 94.71573448063921,
+    "top1_std": 0.2060322578840249
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 89.24307205067299,
+    "top1_std": 0.46201679008565444
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 99.25600000000001,
+    "top1_std": 0.04454211490263956
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.5,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 66.14893617021276,
+    "top1_std": 0.2703886175986995
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SUN397",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 64.21179665107859,
+    "top1_std": 0.8699900067987136
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 60.23877627160801,
+    "top1_std": 0.4566937569386704
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 87.75238095238095,
+    "top1_std": 0.19116278371206116
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 95.51111111111112,
+    "top1_std": 0.2358767900457882
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 95.77750460971112,
+    "top1_std": 0.1603748172904218
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 89.9366587490103,
+    "top1_std": 0.5312977517605187
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 98.322,
+    "top1_std": 0.10906878563548676
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.7,
+    "repetition": 5,
+    "seed_range": "69-73",
+    "top1_mean": 66.31914893617021,
+    "top1_std": 0.35507062272933365
+  }
+]

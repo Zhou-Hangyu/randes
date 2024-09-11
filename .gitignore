@@ -1,0 +1,13 @@
+.idea
+.pyc
+.out
+.ipynb_checkpoints
+*__pycache__*
+*/__pycache__/*
+*.idea
+*.pyc
+*.out
+*.ipynb_checkpoints
+*__pycache__
+
+experimental_scripts

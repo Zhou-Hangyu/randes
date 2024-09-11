@@ -1,0 +1,68 @@
+seed: 69
+repetition: 1
+num_workers: 8
+batch_size: 32
+
+model:
+  type: merged
+  arch: ViT-B-32
+  model_merging:
+    base_models:
+      - arch: ViT-B-32
+        datasets:
+          - SUN397
+      - arch: ViT-B-32
+        datasets:
+          - Cars
+      - arch: ViT-B-32
+        datasets:
+          - RESISC45
+      - arch: ViT-B-32
+        datasets:
+          - EuroSAT
+      - arch: ViT-B-32
+        datasets:
+          - SVHN
+      - arch: ViT-B-32
+        datasets:
+          - GTSRB
+      - arch: ViT-B-32
+        datasets:
+          - MNIST
+      - arch: ViT-B-32
+        datasets:
+          - DTD
+    merging_method:
+      type: superimposed_task_arithmetic
+      task_arithmetic_settings:
+#        coefficient: [0.1, 0.3, 0.5, 0.7]
+        coefficient: [1.9, 2.1]
+        strategy: uniform
+      superposition_settings:
+        target_layers:
+          - type: mlp
+            layer_idx: all
+          - type: attn
+            layer_idx: all
+        context: binary_diagonal_matrix
+        # strategy of applying the context. uniform means use the same context for all layers
+        strategy: uniform
+
+datasets:
+  - SUN397
+  - Cars
+  - RESISC45
+  - EuroSAT
+  - SVHN
+  - GTSRB
+  - MNIST
+  - DTD
+
+evaluation:
+  metric: top1_accuracy
+
+statistical_tests:
+  enabled: false
+  alpha: 0.05
+
+device: cuda:0

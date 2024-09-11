@@ -1,0 +1,5 @@
+model,dataset,coefficient,repetition,seed,top1
+vit-b-32,mnist,0.3,2,69,0.9781
+vit-b-32,dtd,0.3,2,69,0.5845744680851064
+vit-b-32,mnist,0.3,2,70,0.9774
+vit-b-32,dtd,0.3,2,70,0.5920212765957447

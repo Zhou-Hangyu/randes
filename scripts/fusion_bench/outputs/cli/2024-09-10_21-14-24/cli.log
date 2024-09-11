@@ -1,0 +1,21 @@
+[2024-09-10 21:14:24,310][fusion_bench.utils.timer][INFO] - [BEGIN] Loading CLIP vision model: '_pretrained_' from 'tanganke/clip-vit-base-patch32_sun397'.
+[2024-09-10 21:14:26,199][fusion_bench.utils.timer][INFO] - [END]   Elapsed time: 1.89s
+[2024-09-10 21:14:26,202][fusion_bench.mixins.lightning_fabric][INFO] - Launching Lightning Fabric
+[2024-09-10 21:14:26,324][fusion_bench.mixins.lightning_fabric][INFO] - Setting log_dir to outputs/logs/lightning_logs/version_1
+[2024-09-10 21:14:35,559][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/sun397
+[2024-09-10 21:29:22,282][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task sun397: {'accuracy': 0.749672532081604, 'loss': 0.9601491093635559}
+[2024-09-10 21:29:29,634][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/stanford_cars
+[2024-09-10 21:33:07,700][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task stanford_cars: {'accuracy': 0.469593346118927, 'loss': 1.7720752954483032}
+[2024-09-10 21:33:09,308][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/resisc45
+[2024-09-10 21:34:09,504][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task resisc45: {'accuracy': 0.5431746244430542, 'loss': 1.7406468391418457}
+[2024-09-10 21:34:11,355][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/eurosat
+[2024-09-10 21:34:31,890][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task eurosat: {'accuracy': 0.46481481194496155, 'loss': 1.6006003618240356}
+[2024-09-10 21:34:32,454][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: svhn
+[2024-09-10 21:36:15,281][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task svhn: {'accuracy': 0.28269052505493164, 'loss': 2.087887763977051}
+[2024-09-10 21:36:17,919][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/gtsrb
+[2024-09-10 21:37:26,468][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task gtsrb: {'accuracy': 0.264291375875473, 'loss': 2.649641752243042}
+[2024-09-10 21:37:27,064][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: mnist
+[2024-09-10 21:37:57,519][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task mnist: {'accuracy': 0.4433000087738037, 'loss': 1.7167097330093384}
+[2024-09-10 21:37:59,065][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/dtd
+[2024-09-10 21:38:39,283][fusion_bench.taskpool.clip_image_classification][INFO] - Results for task dtd: {'accuracy': 0.4164893627166748, 'loss': 2.3610117435455322}
+[2024-09-10 21:38:39,305][fusion_bench.taskpool.clip_image_classification][INFO] - Results for taskpool clip-vit-classification_TA8: {'model_info': {'trainable_params': 87456000, 'all_params': 87456000, 'trainable_percentage': 1.0}, 'sun397': {'accuracy': 0.749672532081604, 'loss': 0.9601491093635559}, 'stanford_cars': {'accuracy': 0.469593346118927, 'loss': 1.7720752954483032}, 'resisc45': {'accuracy': 0.5431746244430542, 'loss': 1.7406468391418457}, 'eurosat': {'accuracy': 0.46481481194496155, 'loss': 1.6006003618240356}, 'svhn': {'accuracy': 0.28269052505493164, 'loss': 2.087887763977051}, 'gtsrb': {'accuracy': 0.264291375875473, 'loss': 2.649641752243042}, 'mnist': {'accuracy': 0.4433000087738037, 'loss': 1.7167097330093384}, 'dtd': {'accuracy': 0.4164893627166748, 'loss': 2.3610117435455322}}

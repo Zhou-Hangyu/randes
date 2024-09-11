@@ -1,0 +1,170 @@
+[
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.1,
+    "top1": 0.6359905484392488
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.1,
+    "top1": 0.7082539682539682
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.1,
+    "top1": 0.7348148148148148
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.1,
+    "top1": 0.5583896742470805
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.1,
+    "top1": 0.46539984164687254
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.1,
+    "top1": 0.8037
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.1,
+    "top1": 0.49414893617021277
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.3,
+    "top1": 0.6851137918169382
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.3,
+    "top1": 0.8376190476190476
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.3,
+    "top1": 0.9266666666666666
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.3,
+    "top1": 0.8631684081130916
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.3,
+    "top1": 0.7901029295328583
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.3,
+    "top1": 0.9781
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.3,
+    "top1": 0.5845744680851064
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.5,
+    "top1": 0.6826265389876881
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.5,
+    "top1": 0.8857142857142857
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.5,
+    "top1": 0.97
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.5,
+    "top1": 0.9473724646588814
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.5,
+    "top1": 0.8932699920823436
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.5,
+    "top1": 0.9926
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.5,
+    "top1": 0.6601063829787234
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "Cars",
+    "scaling_coefficient": 0.7,
+    "top1": 0.6011690088297476
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "RESISC45",
+    "scaling_coefficient": 0.7,
+    "top1": 0.8749206349206349
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "EuroSAT",
+    "scaling_coefficient": 0.7,
+    "top1": 0.9588888888888889
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "SVHN",
+    "scaling_coefficient": 0.7,
+    "top1": 0.9565150583896742
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "GTSRB",
+    "scaling_coefficient": 0.7,
+    "top1": 0.9007125890736342
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "MNIST",
+    "scaling_coefficient": 0.7,
+    "top1": 0.9833
+  },
+  {
+    "model": "ViT-B-32",
+    "dataset": "DTD",
+    "scaling_coefficient": 0.7,
+    "top1": 0.6659574468085107
+  }
+]

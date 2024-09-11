@@ -1,0 +1,5 @@
+[2024-09-10 21:38:57,954][fusion_bench.utils.timer][INFO] - [BEGIN] Loading CLIP vision model: '_pretrained_' from 'tanganke/clip-vit-base-patch32_stanford-cars'.
+[2024-09-10 21:39:08,341][fusion_bench.utils.timer][INFO] - [END]   Elapsed time: 10.39s
+[2024-09-10 21:39:08,343][fusion_bench.mixins.lightning_fabric][INFO] - Launching Lightning Fabric
+[2024-09-10 21:39:08,443][fusion_bench.mixins.lightning_fabric][INFO] - Setting log_dir to outputs/logs/lightning_logs/version_2
+[2024-09-10 21:39:15,479][fusion_bench.taskpool.clip_image_classification][INFO] - Loading test dataset: tanganke/sun397

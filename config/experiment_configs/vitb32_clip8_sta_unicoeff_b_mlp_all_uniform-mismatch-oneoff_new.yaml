@@ -1,0 +1,55 @@
+model:
+  - hf_path: openai/clip-vit-base-patch32
+    pretrained: true
+  - hf_path: tanganke/clip-vit-base-patch32_sun397
+  - hf_path: tanganke/clip-vit-base-patch32_stanford-cars
+  - hf_path: tanganke/clip-vit-base-patch32_resisc45
+  - hf_path: tanganke/clip-vit-base-patch32_eurosat
+  - hf_path: tanganke/clip-vit-base-patch32_svhn
+  - hf_path: tanganke/clip-vit-base-patch32_gtsrb
+  - hf_path: tanganke/clip-vit-base-patch32_mnist
+  - hf_path: tanganke/clip-vit-base-patch32_dtd
+
+
+compression:
+#  strategy: task_arithmetic # model_soup otherwise
+  strategy: model_soup
+  absorber: average
+  block_size: full  # full means no block-wise compression
+  max_block_num: 8  # maximum number of blocks each superblock can have
+  target_layer:
+    - type: mlp
+      layer_idx: all
+#      layer_idx: [0]
+      layer_order: original  # original means no layer reordering, shift-i means shift layers of ith model i layers deeper with wrap-around
+#  context: identity_matrix #binary_diagonal_matrix  # context matrix for the compression, none means no superposition. Also can use identity_matrix
+#  context: binary_diagonal_matrix
+  context: manual_absorption
+#  ta_coefficient: 0.3 #[0.1, 0.3, 0.5, 0.7]  # coefficient for the task arithmetic, none means no task arithmetic
+  ta_coefficient: 1
+
+
+evaluation:
+  seed: 69
+  repetition: 1
+  num_workers: 8
+  batch_size: 32
+  metric: top1_accuracy
+  device: cuda:1
+  dataset: # can leave model empty
+    - hf_path: sun397
+      model: tanganke/clip-vit-base-patch32_sun397
+    - hf_path: stanford-cars
+      model: tanganke/clip-vit-base-patch32_stanford-cars
+    - hf_path: resisc45
+      model: tanganke/clip-vit-base-patch32_resisc45
+    - hf_path: eurosat
+      model: tanganke/clip-vit-base-patch32_eurosat
+    - hf_path: svhn
+      model: tanganke/clip-vit-base-patch32_svhn
+    - hf_path: gtsrb
+      model: tanganke/clip-vit-base-patch32_gtsrb
+    - hf_path: mnist
+      model: tanganke/clip-vit-base-patch32_mnist
+    - hf_path: dtd
+      model: tanganke/clip-vit-base-patch32_dtd
