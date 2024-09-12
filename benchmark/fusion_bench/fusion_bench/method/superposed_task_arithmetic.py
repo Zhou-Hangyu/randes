@@ -56,6 +56,27 @@ class SuperposedTaskArithmeticAlgorithm(
         
         self.print_profile_summary()
         return models
+    
+    def _target_layer_flag(self, layer: str):
+        target_layers = self.config.target_layer # e.g. ["mlp_w", "attn_w"]
+        mlp_flag = 'mlp' in layer
+        bias_flag = 'bias' in layer
+        attn_flag = 'attn' in layer
+        target_flags = []
+        for target_layer in target_layers:
+            if target_layer == "mlp_w":
+                target_flags.append(mlp_flag and not bias_flag)
+            elif target_layer == "attn_w":
+                target_flags.append(attn_flag and not bias_flag)
+            else:
+                raise ValueError(f"Unsupported target layer: {target_layer}")
+        target_flag = any(target_flags)
+        return target_flag
+    
+    @staticmethod
+    def svd_decomposition(A, r):
+        U, S, V = torch.svd(A)
+        return U[:, :r] @ torch.diag(S[:r]), V.t()[:r, :]
   
 
     def _compress_and_retrieve(self, state_dicts: dict):
@@ -64,30 +85,24 @@ class SuperposedTaskArithmeticAlgorithm(
         models = list(state_dicts.keys())
         compressed_layers = {}
         retrieval_context = {model: {} for model in models}
+        retrieval_context_svd = {}
         retrieval_models = deepcopy(state_dicts)
 
         # compress
-        target_layers = self.config.target_layer # e.g. ["mlp_w", "attn_w"]
-        if self.config.mode == "random_binary_diagonal_matrix":
-            for layer in layers:
-                shape = state_dicts[models[0]][layer].shape
-                compressed_layer = None
-
-                mlp_flag = 'mlp' in layer
-                bias_flag = 'bias' in layer
-                attn_flag = 'attn' in layer
-                target_flags = []
-                for target_layer in target_layers:
-                    if target_layer == "mlp_w":
-                        target_flags.append(mlp_flag and not bias_flag)
-                    elif target_layer == "attn_w":
-                        target_flags.append(attn_flag and not bias_flag)
-                    else:
-                        raise ValueError(f"Unsupported target layer: {target_layer}")
-                target_flag = any(target_flags)
-
+        for layer in layers:
+            shape = state_dicts[models[0]][layer].shape
+            compressed_layer = None
+            target_flag = self._target_layer_flag(layer)
+            if target_flag == False:
                 for model in models:
-                    if target_flag:
+                    if compressed_layer is None:
+                        compressed_layer = state_dicts[model][layer]
+                    else:
+                        compressed_layer += state_dicts[model][layer]
+            elif target_flag == True:
+                if self.config.mode == "random_binary_diagonal_matrix":
+                    for model in models:
+                    
                         numpy_state = np.random.get_state()
                         np.random.seed(self.config.random_seed)
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
@@ -99,17 +114,36 @@ class SuperposedTaskArithmeticAlgorithm(
                             compressed_layer = state_dicts[model][layer] * context
                         else:
                             compressed_layer += state_dicts[model][layer] * context
-                    else:
-                        if compressed_layer is None:
-                            compressed_layer = state_dicts[model][layer]
-                        else:
-                            compressed_layer += state_dicts[model][layer]
-                compressed_layers[layer] = compressed_layer
+                elif self.config.mode == "columnwise_svd":
+                    matrices = torch.stack([state_dicts[model][layer] for model in models])
+                    matrices = torch.swapaxes(matrices, 0, 2)
+                    As = []
+                    Bs = []
+                    for i in range(shape[-1]):
+                        A, B = self.svd_decomposition(matrices[i], self.config.rank)
+                        As.append(A)
+                        Bs.append(B)
+                    compressed_layer = torch.stack(As)
+                    retrieval_context_svd[layer] = torch.stack(Bs)
+                
+            compressed_layers[layer] = compressed_layer
+            
         # retrieve
-        for model in models:
-            for layer in layers:
-                if layer in retrieval_context[model]:
-                    retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
+        for layer in layers:
+            if self.config.mode == "random_binary_diagonal_matrix":
+                for model in models:
+                    if layer in retrieval_context[model]:
+                        retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
+                    else:
+                        retrieval_models[model][layer] = compressed_layers[layer]
+            elif self.config.mode == "columnwise_svd":
+                if layer in retrieval_context_svd:
+                    retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
+                    retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # back to nxhxw
+                    for i, model in enumerate(models):
+                        retrieval_models[model][layer] = retrieved_layer[i]
                 else:
-                    retrieval_models[model][layer] = compressed_layers[layer]
+                    for model in models:
+                        retrieval_models[model][layer] = compressed_layers[layer]
         return retrieval_models
+    
