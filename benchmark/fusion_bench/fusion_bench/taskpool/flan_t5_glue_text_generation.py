@@ -151,11 +151,14 @@ class FlanT5GLUETextGenerationTaskPool(TaskPool):
         else:
             raise ValueError(f"Unknown task {task_config.name}")
 
-    def evaluate(self, model: T5ForConditionalGeneration):
+    def evaluate(self, model: T5ForConditionalGeneration | dict):
         if not isinstance(model, T5ForConditionalGeneration):
             log.warning(
                 f"Model is not an instance of T5ForConditionalGeneration, but {type(model)}"
             )
+        if isinstance(model, dict):
+            print(self.config.dataset.name)
+            model = model[self.config.dataset.name]
         report = {}
         training_params, all_params = count_parameters(model)
         report["model_info"] = {

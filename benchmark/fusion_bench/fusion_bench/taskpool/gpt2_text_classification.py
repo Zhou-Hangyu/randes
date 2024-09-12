@@ -72,9 +72,14 @@ class GPT2ClassificationTask(BaseTask):
         return classifier
 
     @torch.no_grad()
-    def evaluate(self, model: GPT2Model):
+    def evaluate(self, model: GPT2Model | dict):
         accuracy = Accuracy("multiclass", num_classes=self.num_classes)
         loss_metric = MeanMetric()
+        if isinstance(model, dict):  # for multi-model compression
+            dataset = self.config.dataset.name
+            dataset = 'cola'
+            log.info(f"Evaluating multi-model compression on {dataset}.")
+            model = model[dataset]
         model: GPT2ForSequenceClassification = self.get_classifier(model)
         model = self._fabric.setup(model)
 

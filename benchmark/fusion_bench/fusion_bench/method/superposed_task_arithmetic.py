@@ -59,9 +59,10 @@ class SuperposedTaskArithmeticAlgorithm(
     
     def _target_layer_flag(self, layer: str):
         target_layers = self.config.target_layer # e.g. ["mlp_w", "attn_w"]
-        mlp_flag = 'mlp' in layer
+        mlp_flag = 'mlp' in layer or 'Dense' in layer
+        attn_flag = 'attn' in layer or 'Attention' in layer
+        weight_flag = 'weight' in layer
         bias_flag = 'bias' in layer
-        attn_flag = 'attn' in layer
         target_flags = []
         for target_layer in target_layers:
             if target_layer == "mlp_w":
@@ -84,6 +85,7 @@ class SuperposedTaskArithmeticAlgorithm(
         layers = state_dicts[list(state_dicts.keys())[0]].keys()
         models = list(state_dicts.keys())
         compressed_layers = {}
+        unified_context = {model: {} for model in models}
         retrieval_context = {model: {} for model in models}
         retrieval_context_svd = {}
         retrieval_models = deepcopy(state_dicts)
@@ -93,6 +95,7 @@ class SuperposedTaskArithmeticAlgorithm(
             shape = state_dicts[models[0]][layer].shape
             compressed_layer = None
             target_flag = self._target_layer_flag(layer)
+            log.info(f"{layer} | {shape} | {target_flag}")
             if target_flag == False:
                 for model in models:
                     if compressed_layer is None:
@@ -101,10 +104,14 @@ class SuperposedTaskArithmeticAlgorithm(
                         compressed_layer += state_dicts[model][layer]
             elif target_flag == True:
                 if self.config.mode == "random_binary_diagonal_matrix":
-                    for model in models:
-                    
+                    for model_idx, model in enumerate(models):
+                        if self.config.different_across_layers:
+                            seed = self.config.random_seed + model_idx + hash(layer) % 1e6
+                        else:
+                            seed = self.config.random_seed + model_idx
+                        
                         numpy_state = np.random.get_state()
-                        np.random.seed(self.config.random_seed)
+                        np.random.seed(int(seed))
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
                         context = torch.from_numpy(context)
                         np.random.set_state(numpy_state)
