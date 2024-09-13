@@ -151,22 +151,54 @@ class FlanT5GLUETextGenerationTaskPool(TaskPool):
         else:
             raise ValueError(f"Unknown task {task_config.name}")
 
+    # def evaluate(self, model: T5ForConditionalGeneration | dict):
+    #     if not isinstance(model, T5ForConditionalGeneration):
+    #         log.warning(
+    #             f"Model is not an instance of T5ForConditionalGeneration, but {type(model)}"
+    #         )
+    #     if isinstance(model, dict):
+    #         print(super().evaluate)
+    #     report = {}
+    #     training_params, all_params = count_parameters(model)
+    #     report["model_info"] = {
+    #         "trainable_params": training_params,
+    #         "all_params": all_params,
+    #         "trainable_percentage": training_params / all_params,
+    #     }
+    #     model = self.fabric.setup(model)
+    #     report.update(super().evaluate(model))
+    #     log.info(f"evaluation report: {report}")
+    #     return report
+
+
+    # reimplementation for multi-model compression model
     def evaluate(self, model: T5ForConditionalGeneration | dict):
-        if not isinstance(model, T5ForConditionalGeneration):
-            log.warning(
-                f"Model is not an instance of T5ForConditionalGeneration, but {type(model)}"
-            )
-        if isinstance(model, dict):
-            print(self.config.dataset.name)
-            model = model[self.config.dataset.name]
-        report = {}
-        training_params, all_params = count_parameters(model)
-        report["model_info"] = {
-            "trainable_params": training_params,
-            "all_params": all_params,
-            "trainable_percentage": training_params / all_params,
-        }
-        model = self.fabric.setup(model)
-        report.update(super().evaluate(model))
-        log.info(f"evaluation report: {report}")
-        return report
+        if isinstance(model, T5ForConditionalGeneration):
+            report = {}
+            training_params, all_params = count_parameters(model)
+            report["model_info"] = {
+                "trainable_params": training_params,
+                "all_params": all_params,
+                "trainable_percentage": training_params / all_params,
+            }
+            model = self.fabric.setup(model)
+            report.update(super().evaluate(model))
+            log.info(f"evaluation report: {report}")
+            return report
+        elif isinstance(model, dict):
+            report = {task_name: {} for task_name in model}
+            for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
+                task = self.load_task(task_name)
+                model_for_task = model[task_name]
+
+                training_params, all_params = count_parameters(model_for_task)
+                report[task_name]["model_info"] = {
+                    "trainable_params": training_params,
+                    "all_params": all_params,
+                    "trainable_percentage": training_params / all_params,
+                }
+                model_for_task = self.fabric.setup(model_for_task)
+                result = task.evaluate(model_for_task)
+                report[task_name] = result
+            log.info(f"evaluation report: {report}")
+            return report

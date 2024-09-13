@@ -77,7 +77,6 @@ class GPT2ClassificationTask(BaseTask):
         loss_metric = MeanMetric()
         if isinstance(model, dict):  # for multi-model compression
             dataset = self.config.dataset.name
-            dataset = 'cola'
             log.info(f"Evaluating multi-model compression on {dataset}.")
             model = model[dataset]
         model: GPT2ForSequenceClassification = self.get_classifier(model)

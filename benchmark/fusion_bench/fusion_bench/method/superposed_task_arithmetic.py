@@ -78,7 +78,6 @@ class SuperposedTaskArithmeticAlgorithm(
     def svd_decomposition(A, r):
         U, S, V = torch.svd(A)
         return U[:, :r] @ torch.diag(S[:r]), V.t()[:r, :]
-  
 
     def _compress_and_retrieve(self, state_dicts: dict):
         """Assume the state_dicts have the same layers."""
@@ -89,12 +88,34 @@ class SuperposedTaskArithmeticAlgorithm(
         retrieval_context = {model: {} for model in models}
         retrieval_context_svd = {}
         retrieval_models = deepcopy(state_dicts)
+        target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
+
+        # Shift the layers
+        if self.config.shift_layers != 0:
+            max_layer_number = max([int(part) for i, layer in enumerate(layers) if target_layer_flags[i] for part in layer.split('.') if part.isdigit()])
+            temp_state_dicts = deepcopy(state_dicts)
+            # Wrap around and shift each model by a different amount
+            for model_idx, model in enumerate(models):
+                for layer_idx, layer in enumerate(layers):
+                    target_flag = target_layer_flags[layer_idx]
+                    if not target_flag:
+                        continue
+                    # Extract the numeric part of the layer using split and isdigit
+                    layer_parts = layer.split('.')
+                    layer_number = next((int(part) for part in layer_parts if part.isdigit()), None)
+                    if layer_number is None:
+                        continue
+                    new_layer_number = (layer_number + model_idx * self.config.shift_layers) % (max_layer_number + 1)
+                    new_layer_parts = [str(new_layer_number) if part.isdigit() and int(part) == layer_number else part for part in layer_parts]
+                    new_layer = '.'.join(new_layer_parts)
+                    temp_state_dicts[model][new_layer] = state_dicts[model][layer]
+            state_dicts = temp_state_dicts
 
         # compress
-        for layer in layers:
+        for layer_idx, layer in enumerate(layers):
             shape = state_dicts[models[0]][layer].shape
             compressed_layer = None
-            target_flag = self._target_layer_flag(layer)
+            target_flag = target_layer_flags[layer_idx]
             log.info(f"{layer} | {shape} | {target_flag}")
             if target_flag == False:
                 for model in models:
@@ -105,11 +126,11 @@ class SuperposedTaskArithmeticAlgorithm(
             elif target_flag == True:
                 if self.config.mode == "random_binary_diagonal_matrix":
                     for model_idx, model in enumerate(models):
+
                         if self.config.different_across_layers:
                             seed = self.config.random_seed + model_idx + hash(layer) % 1e6
                         else:
                             seed = self.config.random_seed + model_idx
-                        
                         numpy_state = np.random.get_state()
                         np.random.seed(int(seed))
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
@@ -146,11 +167,31 @@ class SuperposedTaskArithmeticAlgorithm(
             elif self.config.mode == "columnwise_svd":
                 if layer in retrieval_context_svd:
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
-                    retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # back to nxhxw
+                    retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # wxhxn to nxhxw
                     for i, model in enumerate(models):
                         retrieval_models[model][layer] = retrieved_layer[i]
                 else:
                     for model in models:
                         retrieval_models[model][layer] = compressed_layers[layer]
+
+        # shift the layers back
+        if self.config.shift_layers != 0:
+            temp_retrieval_models = deepcopy(retrieval_models)
+            for model_idx, model in enumerate(models):
+                for layer_idx, layer in enumerate(layers):
+                    target_flag = target_layer_flags[layer_idx]
+                    if not target_flag:
+                        continue
+                    # Extract the numeric part of the layer using split and isdigit
+                    layer_parts = layer.split('.')
+                    layer_number = next((int(part) for part in layer_parts if part.isdigit()), None)
+                    if layer_number is None:
+                        continue
+                    new_layer_number = (layer_number - model_idx * self.config.shift_layers) % (max_layer_number + 1)
+                    new_layer_parts = [str(new_layer_number) if part.isdigit() and int(part) == layer_number else part for part in layer_parts]
+                    new_layer = '.'.join(new_layer_parts)
+                    temp_retrieval_models[model][new_layer] = retrieval_models[model][layer]
+            retrieval_models = temp_retrieval_models
+
         return retrieval_models
     
