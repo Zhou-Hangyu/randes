@@ -34,26 +34,26 @@ export HF_HOME=/scratch/hz477/hf
 # done
 
 
-# export CUDA_VISIBLE_DEVICES=0
-# mode=columnwise_svd
+export CUDA_VISIBLE_DEVICES=0
+mode=columnwise_svd
 # target_layer="[mlp_w,attn_w]"
-# # target_layer="[mlp_w]"
-# rank=1
+target_layer="[mlp_w]"
+rank=1
 
-# # for scaling_factor in 0.1 0.3 0.5 0.7 0.9 1.1
+# for scaling_factor in 0.1 0.3 0.5 0.7 0.9 1.1
 # for scaling_factor in 0.5 0.7 0.3 0.9 0.1 1.1
-# # for scaling_factor in 0.3
-# do
-#     fusion_bench \
-#         method=superposed_task_arithmetic \
-#             method.scaling_factor=$scaling_factor \
-#             method.mode=$mode \
-#             method.target_layer=$target_layer \
-#             method.rank=$rank \
-#         modelpool=gpt-2_glue \
-#         taskpool=gpt-2_glue \
-#         save_report=outputs/fusionbench/gpt2_exp_superposed_task_arithmetic_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${scaling_factor}_${rank}.json
-# done
+for scaling_factor in 0.3
+do
+    fusion_bench \
+        method=superposed_task_arithmetic \
+            method.scaling_factor=$scaling_factor \
+            method.mode=$mode \
+            method.target_layer=$target_layer \
+            method.rank=$rank \
+        modelpool=gpt-2_glue \
+        taskpool=gpt-2_glue \
+        save_report=outputs/fusionbench/gpt2_exp_superposed_task_arithmetic_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${scaling_factor}_${rank}.json
+done
 
 
 # export CUDA_VISIBLE_DEVICES=0
@@ -77,24 +77,24 @@ export HF_HOME=/scratch/hz477/hf
 # done
 
 
-export CUDA_VISIBLE_DEVICES=0
-# mode=manual_absorption
-mode=optimal_absorption
-# target_layer="[mlp_w,attn_w]"
-target_layer="[mlp_w]"
-shift_layers=0
-absorber=average
-# absorber=pretrained
+# export CUDA_VISIBLE_DEVICES=0
+# # mode=manual_absorption
+# mode=optimal_absorption
+# # target_layer="[mlp_w,attn_w]"
+# target_layer="[mlp_w]"
+# shift_layers=0
+# absorber=average
+# # absorber=pretrained
 
-fusion_bench \
-    method=superposed_model_soup \
-        method.mode=$mode \
-        method.target_layer=$target_layer \
-        method.shift_layers=$shift_layers \
-        method.absorber=$absorber \
-    modelpool=gpt-2_glue \
-    taskpool=gpt-2_glue \
-    save_report=outputs/fusionbench/gpt2_exp_superposed_model_soup_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${absorber}_${shift_layers}.json
+# fusion_bench \
+#     method=superposed_model_soup \
+#         method.mode=$mode \
+#         method.target_layer=$target_layer \
+#         method.shift_layers=$shift_layers \
+#         method.absorber=$absorber \
+#     modelpool=gpt-2_glue \
+#     taskpool=gpt-2_glue \
+#     save_report=outputs/fusionbench/gpt2_exp_superposed_model_soup_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${absorber}_${shift_layers}.json
 
 
 

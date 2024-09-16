@@ -220,6 +220,16 @@ class SuperposedAlgorithmBase(
                         Bs.append(B)
                     compressed_layer = torch.stack(As)
                     retrieval_context_svd[layer] = torch.stack(Bs)
+                # elif self.config.mode == "columnwise_svd":
+                #     retrieval_context_svd[layer] = []
+                #     for i in range(shape[-1]):
+                #         matrices = torch.cat([state_dicts[model][layer][:, i].unsqueeze(1) for model in models], dim=1)
+                #         A, B = self.svd_decomposition(matrices, self.config.rank)
+                #         if compressed_layer is None:
+                #             compressed_layer = [A]
+                #         else:
+                #             compressed_layer.append(A)
+                #         retrieval_context_svd[layer].append(B)
                 elif self.config.mode == "full_matrix_svd":
                     matrices = torch.cat([state_dicts[model][layer].flatten().unsqueeze(1) for model in models], dim=1)
                     A, B = self.svd_decomposition(matrices, self.config.rank)
@@ -350,6 +360,19 @@ class SuperposedAlgorithmBase(
                 else:
                     for model in models:
                         retrieval_models[model][layer] = compressed_layers[layer]
+            # elif self.config.mode == "columnwise_svd":
+            #     if layer in retrieval_context_svd:
+            #         retrieved_layer = [[] for _ in range(len(models))]
+            #         for i in range(len(retrieval_context_svd[layer])):
+            #             retrieved_col = compressed_layers[layer][i] @ retrieval_context_svd[layer][i]
+            #             for j, model in enumerate(models):
+            #                 retrieved_layer[j].append(retrieved_col[:, j].unsqueeze(1))
+            #         retrieved_layer = [torch.hstack(retrieved_layer[i]) for i in range(len(models))]
+            #         for i, model in enumerate(models):
+            #             retrieval_models[model][layer] = retrieved_layer[i]
+            #     else:
+            #         for model in models:
+            #             retrieval_models[model][layer] = compressed_layers[layer]
             elif self.config.mode == "full_matrix_svd":
                 if layer in retrieval_context_svd:
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
