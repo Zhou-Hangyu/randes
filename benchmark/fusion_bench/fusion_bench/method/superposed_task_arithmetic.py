@@ -20,6 +20,10 @@ Module = TypeVar("Module")
 
 log = logging.getLogger(__name__)
 
+
+
+
+
 class SuperposedTaskArithmeticAlgorithm(
     ModelFusionAlgorithm,
     SimpleProfilerMixin,
@@ -84,7 +88,6 @@ class SuperposedTaskArithmeticAlgorithm(
         layers = state_dicts[list(state_dicts.keys())[0]].keys()
         models = list(state_dicts.keys())
         compressed_layers = {}
-        unified_context = {model: {} for model in models}
         retrieval_context = {model: {} for model in models}
         retrieval_context_svd = {}
         retrieval_models = deepcopy(state_dicts)
@@ -153,6 +156,11 @@ class SuperposedTaskArithmeticAlgorithm(
                         Bs.append(B)
                     compressed_layer = torch.stack(As)
                     retrieval_context_svd[layer] = torch.stack(Bs)
+                elif self.config.mode == "full_matrix_svd":
+                    matrices = torch.cat([state_dicts[model][layer].flatten().unsqueeze(1) for model in models], dim=1)
+                    A, B = self.svd_decomposition(matrices, self.config.rank)
+                    compressed_layer = A
+                    retrieval_context_svd[layer] = B
                 
             compressed_layers[layer] = compressed_layer
             
@@ -170,6 +178,14 @@ class SuperposedTaskArithmeticAlgorithm(
                     retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # wxhxn to nxhxw
                     for i, model in enumerate(models):
                         retrieval_models[model][layer] = retrieved_layer[i]
+                else:
+                    for model in models:
+                        retrieval_models[model][layer] = compressed_layers[layer]
+            elif self.config.mode == "full_matrix_svd":
+                if layer in retrieval_context_svd:
+                    retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
+                    for i, model in enumerate(models):
+                        retrieval_models[model][layer] = retrieved_layer[:, i].reshape(state_dicts[model][layer].shape)
                 else:
                     for model in models:
                         retrieval_models[model][layer] = compressed_layers[layer]
@@ -195,3 +211,88 @@ class SuperposedTaskArithmeticAlgorithm(
 
         return retrieval_models
     
+
+
+class SuperposedModelSoupAlgorithm(
+    SuperposedTaskArithmeticAlgorithm
+):
+    @torch.no_grad()
+    def run(self, modelpool: ModelPool):
+        modelpool = to_modelpool(modelpool)
+        log.info(
+            f"Compressing models using superposed model soup."
+            f"models: {modelpool.model_names}")
+        task_vector = None
+        # with self.profile("load model"):
+        #     pretrained_model = modelpool.load_model("_pretrained_")
+
+        # Calculate the model superposition
+        models = {}
+
+        for model_name in modelpool.model_names:
+            with self.profile("load model"):
+                model = modelpool.load_model(model_name)
+            task_vector = state_dict_sub(
+                model.state_dict(keep_vars=True),
+                pretrained_model.state_dict(keep_vars=True),
+            )
+            task_vectors[model_name] = task_vector
+        
+        with self.profile("superpose weights"):
+            retrieved_task_vectors = self._compress_and_retrieve(task_vectors)
+        with self.profile("retrieve models"):
+            for model_name in modelpool.model_names:
+                retrieved_task_vector = state_dict_mul(retrieved_task_vectors[model_name], self.config.scaling_factor)
+                state_dict = state_dict_add(pretrained_model.state_dict(keep_vars=True), retrieved_task_vector)
+                retrieved_model = deepcopy(pretrained_model)
+                retrieved_model.load_state_dict(state_dict)
+                models[model_name] = retrieved_model
+        
+        self.print_profile_summary()
+        return models
+    
+
+
+
+
+class SimpleAverageAlgorithm(
+    ModelFusionAlgorithm,
+    SimpleProfilerMixin,
+):
+    @torch.no_grad()
+    def run(self, modelpool: ModelPool):
+        """
+        Fuse the models in the given model pool using simple averaging.
+
+        This method iterates over the names of the models in the model pool, loads each model, and appends it to a list.
+        It then returns the simple average of the models in the list.
+
+        Args:
+            modelpool: The pool of models to fuse.
+
+        Returns:
+            The fused model obtained by simple averaging.
+        """
+        modelpool = to_modelpool(modelpool)
+        log.info(
+            f"Fusing models using simple average on {len(modelpool.model_names)} models."
+            f"models: {modelpool.model_names}"
+        )
+        sd: Optional[StateDictType] = None
+        forward_model = None
+
+        for model_name in modelpool.model_names:
+            with self.profile("load model"):
+                model = modelpool.load_model(model_name)
+            with self.profile("merge weights"):
+                if sd is None:
+                    sd = model.state_dict(keep_vars=True)
+                    forward_model = model
+                else:
+                    sd = state_dict_add(sd, model.state_dict(keep_vars=True))
+        with self.profile("merge weights"):
+            sd = state_dict_mul(sd, 1 / len(modelpool.model_names))
+
+        self.print_profile_summary()
+        forward_model.load_state_dict(sd)
+        return forward_model

@@ -1,0 +1,8 @@
+name: superposed_model_soup
+mode: manual_absorption
+target_layer: mlp_w^attn_w # weights for all mlp and attn layers
+random_seed: 42 # for random_binary_diagonal_matrix
+different_across_layers: True
+rank: 1 # for columnwise svd
+shift_layers: 0
+absorber: average

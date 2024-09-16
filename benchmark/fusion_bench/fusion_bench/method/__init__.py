@@ -49,6 +49,8 @@ class AlgorithmFactory:
         "wanda_pruning_for_llama": ".pruning.llama_wanda_prune.WandaPruningForLlama",
         # ours
         "superposed_task_arithmetic": ".superposed_task_arithmetic.SuperposedTaskArithmeticAlgorithm",
+        "superposed_model_soup": ".model_superposition.SuperposedModelSoupAlgorithm",
+        "model_superposition": ".model_superposition.ModelSuperpositionAlgorithm",
     }
 
     @staticmethod
