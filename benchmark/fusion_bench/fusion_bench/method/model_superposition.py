@@ -23,26 +23,15 @@ log = logging.getLogger(__name__)
 
 
 def cosine_similarity_matrix(matrix1, matrix2):
-    # Ensure that the matrices have the same shape
     if matrix1.shape != matrix2.shape:
         raise ValueError("Matrices must have the same shape")
-    
-    # Flatten the matrices to treat them as vectors
     vec1 = matrix1.flatten()
     vec2 = matrix2.flatten()
-    
-    # Compute the dot product between the vectors
     dot_product = torch.sum(vec1 * vec2)
-    
-    # Compute the L2 norms (Frobenius norms) of the vectors
     norm1 = torch.sqrt(torch.sum(vec1 ** 2))
     norm2 = torch.sqrt(torch.sum(vec2 ** 2))
-    
-    # Avoid division by zero
     if norm1 == 0 or norm2 == 0:
         return 0.0
-    
-    # Compute and return the cosine similarity
     return dot_product / (norm1 * norm2)
 
 def matrix_difference_norm(A, B, norm_type='frobenius'):
@@ -81,6 +70,49 @@ def mat_diff(A, B):
     print(f"Cosine similarity: {cosine_sim}")
     print(f"Frobenius norm: {frobenius_norm}")
 
+def cosine_similarity_model(model1, model2):
+    dot_product = 0
+    norm1 = 0
+    norm2 = 0
+    
+    for key in model1.state_dict():
+        if key in model2.state_dict():
+            dot_product += torch.sum(model1.state_dict()[key] * model2.state_dict()[key])
+            norm1 += torch.sum(model1.state_dict()[key] ** 2)
+            norm2 += torch.sum(model2.state_dict()[key] ** 2)
+    
+    if norm1 == 0 or norm2 == 0:
+        return 0  # Avoid division by zero
+    
+    return dot_product / (torch.sqrt(norm1) * torch.sqrt(norm2))
+
+
+def sample_haar_orthogonal_matrix(n, device=None, seed=None):
+    """
+    Samples a random orthogonal matrix from the Haar distribution
+    over the orthogonal group O(n) using QR decomposition.
+
+    Parameters:
+    - n: dimensionality of the orthogonal matrix (n x n)
+    - device: PyTorch device (CPU or CUDA) to perform computations on (optional)
+    - seed: Optional seed for controlling randomness locally within the function (optional)
+
+    Returns:
+    - A random orthogonal matrix of size (n x n) sampled from the Haar distribution
+    """    
+    if seed is not None:
+        rng_state = torch.get_rng_state()
+        torch.manual_seed(seed)
+    if device is None:
+        device = torch.device("cpu")
+    random_matrix = torch.randn((n, n), device=device)
+    q, r = torch.linalg.qr(random_matrix)
+    d = torch.diag(r)
+    ph = torch.sign(d)
+    q = q * ph
+    if seed is not None:
+        torch.set_rng_state(rng_state)
+    return q.cpu()
 
 class SuperposedAlgorithmBase(
     ModelFusionAlgorithm,
@@ -106,14 +138,22 @@ class SuperposedAlgorithmBase(
 
     @staticmethod
     def svd_decomposition(A, r):
+        if torch.cuda.is_available():
+            A = A.cuda()
         U, S, V = torch.svd(A)
-        return U[:, :r] @ torch.diag(S[:r]), V.t()[:r, :]
+        return (U[:, :r] @ torch.diag(S[:r])).cpu(), V.t()[:r, :].cpu()
+    
+    @staticmethod
+    def _get_rank(A, rank):
+        if isinstance(rank, int):
+            return rank
+        elif isinstance(rank, float):
+            return int(rank * min(A.shape))
 
     def _target_layer_flag(self, layer: str):
         target_layers = self.config.target_layer # e.g. ["mlp_w", "attn_w"]
         # TODO: figure out what wo is in flan-t5
         mlp_flag = 'mlp' in layer or 'Dense' in layer
-        # mlp_flag = ('mlp' in layer or 'Dense' in layer) and 'wo' not in layer and 'c_fc' not in layer
         attn_flag = 'attn' in layer or 'Attention' in layer
         weight_flag = 'weight' in layer
         bias_flag = 'bias' in layer
@@ -192,47 +232,51 @@ class SuperposedAlgorithmBase(
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
                         context = torch.from_numpy(context)
                         np.random.set_state(numpy_state)
-
-                        if model == "absorber" and self.config.absorber_mode == 'manual_absorption':
-                            context *= (2 - len(models))
-
                         retrieval_context[model][layer] = context
                         if compressed_layer is None:
                             compressed_layer = state_dicts[model][layer] * context
                         else:
                             compressed_layer += state_dicts[model][layer] * context
-                    # if has_absorber:
-                    #     if self.config.absorber_mode == 'manual_absorption':
-                    #         # For absorber, set context to a specific value
-                    #         context = torch.ones((1, shape[-1])) * (- len(models) + 3)
-                    #         retrieval_context['absorber'][layer] = 1 / context
-                    #         compressed_layer += absorber[layer] * context
-                    #     else:
-                    #         compressed_layer += absorber[layer]
+                elif self.config.mode == "random_rotation_matrix":
+                    for model_idx, model in enumerate(models):
+                        if self.config.different_across_layers:
+                            seed = self.config.random_seed + model_idx + hash(layer) % 1e6
+                        else:
+                            seed = self.config.random_seed + model_idx
+                        context = sample_haar_orthogonal_matrix(shape[-1], device='cuda:0', seed=seed)
+                        retrieval_context[model][layer] = context.t()
+                        if compressed_layer is None:
+                            compressed_layer = state_dicts[model][layer] @ context
+                        else:
+                            compressed_layer += state_dicts[model][layer] @ context
                 elif self.config.mode == "columnwise_svd":
                     matrices = torch.stack([state_dicts[model][layer] for model in models])
                     matrices = torch.swapaxes(matrices, 0, 2)
                     As = []
                     Bs = []
+                    rank = self._get_rank(matrices[0], self.config.rank)
                     for i in range(shape[-1]):
-                        A, B = self.svd_decomposition(matrices[i], self.config.rank)
+                        A, B = self.svd_decomposition(matrices[i], rank)
                         As.append(A)
                         Bs.append(B)
                     compressed_layer = torch.stack(As)
                     retrieval_context_svd[layer] = torch.stack(Bs)
-                # elif self.config.mode == "columnwise_svd":
-                #     retrieval_context_svd[layer] = []
-                #     for i in range(shape[-1]):
-                #         matrices = torch.cat([state_dicts[model][layer][:, i].unsqueeze(1) for model in models], dim=1)
-                #         A, B = self.svd_decomposition(matrices, self.config.rank)
-                #         if compressed_layer is None:
-                #             compressed_layer = [A]
-                #         else:
-                #             compressed_layer.append(A)
-                #         retrieval_context_svd[layer].append(B)
                 elif self.config.mode == "full_matrix_svd":
-                    matrices = torch.cat([state_dicts[model][layer].flatten().unsqueeze(1) for model in models], dim=1)
-                    A, B = self.svd_decomposition(matrices, self.config.rank)
+                    operation, stack = self.config.joint_matrix_mode.split('_')
+                    if operation == "flatten":
+                        matrices = [state_dicts[model][layer].flatten() for model in models]
+                    elif operation == "nop":
+                        matrices = [state_dicts[model][layer] for model in models]
+                    else:
+                        raise ValueError(f"Unsupported operation: {operation}")
+                    if stack == "hstack":
+                        joint_matrix = torch.hstack(matrices)
+                    elif stack == "vstack":
+                        joint_matrix = torch.vstack(matrices)
+                    else:
+                        raise ValueError(f"Unsupported stack: {stack}")
+                    rank = self._get_rank(joint_matrix, self.config.rank)
+                    A, B = self.svd_decomposition(joint_matrix, rank)
                     compressed_layer = A
                     retrieval_context_svd[layer] = B
                 elif self.config.mode == "manual_absorption": # very similar to task arithmetic
@@ -245,139 +289,92 @@ class SuperposedAlgorithmBase(
                         retrieval_context[model][layer] = context
                         # compressed_layer += state_dicts[model][layer] * context
                         compressed_layer += state_dicts[model][layer] * (0.3*context)
-                    mat_diff(compressed_layer, absorber[layer])
-                    mat_diff(compressed_layer, state_dicts[models[0]][layer])
-                # elif self.config.mode == "optimal_absorption":
-                #     def construct_block_matrix(matrices):
-                #         n = len(matrices)
-                #         shape = matrices[0].shape
-                #         block_matrix = np.zeros((n * shape[0], n * shape[1]))
-
-                #         for i in range(n):
-                #             for j in range(n):
-                #                 if i != j:
-                #                     block_matrix[i*shape[0]:(i+1)*shape[0], j*shape[1]:(j+1)*shape[1]] = matrices[j]
-
-                #         return block_matrix
-                #     def solve_equation(matrices, m0):
-                #         n = len(matrices)
-                #         shape = matrices[0].shape
-
-                #         block_matrix = construct_block_matrix(matrices)
-                #         rhs = -np.tile(m0, (n, 1))
-                #         solution, residuals, rank, s = np.linalg.lstsq(block_matrix, rhs, rcond=None)
-                #         solutions = [solution[i*shape[0]:(i+1)*shape[0]] for i in range(n)]
-
-                #         return solutions
-                #     A = torch.eye(shape[-1])
-                #     matrices = [state_dicts[model][layer] for model in models]
-                #     m0 = absorber[layer] @ A
-                #     solutions = solve_equation(matrices, m0)
-                #     compressed_layer = sum([solutions[i] @ matrices[i] for i in range(len(models))]) + m0
-                #     for i, model in enumerate(models):
-                #         # inverse of each solution
-                #         retrieval_context[model][layer] = np.linalg.inv(solutions[i])
+                    # analysis
+                    # mat_diff(compressed_layer, absorber[layer])
+                    # mat_diff(compressed_layer, state_dicts[models[0]][layer])
                 elif self.config.mode == "optimal_absorption":
-
-                    def construct_block_matrix_torch(matrices):
+                    def _construct_block_matrix_torch(matrices):
                         n = len(matrices)
                         shape = matrices[0].shape
-                        # Initialize the block matrix as a PyTorch tensor with the correct shape
                         block_matrix = torch.zeros((n * shape[0], n * shape[1]), device=matrices[0].device)
-
                         for i in range(n):
                             for j in range(n):
                                 if i != j:
                                     block_matrix[i*shape[0]:(i+1)*shape[0], j*shape[1]:(j+1)*shape[1]] = matrices[j]
-
                         return block_matrix
-
-                    def solve_equation_torch(matrices, m0):
+                    def _solve_equation_torch(matrices, m0):
                         n = len(matrices)
                         shape = matrices[0].shape
-
-                        # Construct the block matrix using PyTorch
-                        block_matrix = construct_block_matrix_torch(matrices)
-                        
-                        # Create the right-hand side (rhs)
+                        block_matrix = _construct_block_matrix_torch(matrices)
                         rhs = -m0.repeat(n, 1)
-
-                        # Solve the least squares problem using PyTorch
                         solution = torch.linalg.lstsq(block_matrix, rhs).solution
-                        
-
-                        # Split the solution into individual parts
                         solutions = [solution[i*shape[-1]:(i+1)*shape[-1]] for i in range(n)]
-
                         return solutions
-
-                    # Assuming shape, models, state_dicts, absorber, and layer are defined
-                    A = torch.eye(shape[-1], device='cuda')  # Move identity matrix to CUDA
-                    matrices = [state_dicts[model][layer].to('cuda') for model in models]  # Move matrices to CUDA
-                    m0 = absorber[layer].to('cuda') @ A  # Perform matrix multiplication on CUDA
-
-                    # Solve the equation with CUDA
-                    solutions = solve_equation_torch(matrices, m0)
-
-                    # Compress the layer using the solutions and matrices
+                    A = torch.eye(shape[-1], device='cuda')
+                    matrices = [state_dicts[model][layer].to('cuda') for model in models]
+                    m0 = absorber[layer].to('cuda') @ A
+                    solutions = _solve_equation_torch(matrices, m0)
                     compressed_layer = sum([matrices[i] @ solutions[i] for i in range(len(models))]) + m0
                     mat_diff(compressed_layer.cpu(), state_dicts[models[0]][layer].cpu())
-
-                    # Update retrieval_context with the inverse of each solution
                     for i, model in enumerate(models):
-                        # Calculate the inverse using PyTorch and move back to CPU
                         retrieval_context[model][layer] = torch.linalg.inv(solutions[i])
-
                 else:
                     raise ValueError(f"Unsupported mode: {self.config.mode}")
             
             compressed_layers[layer] = compressed_layer
 
+
+        # 
+
+
         # retrieve
         for layer in layers:
-            if self.config.mode in ["random_binary_diagonal_matrix", "manual_absorption", "optimal_absorption"]:
+            shape = state_dicts[models[0]][layer].shape
+            if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "manual_absorption", "optimal_absorption"]:
                 for model in models:
                     if layer in retrieval_context[model]:
-                        if retrieval_context[model][layer].shape[-1] == 1:
+                        if retrieval_context[model][layer].shape[0] == 1:
                             retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
                         else:
                             retrieval_models[model][layer] = compressed_layers[layer] @ retrieval_context[model][layer]
-                        print(layer)
-                        mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
+                        # # analysis
+                        # print(layer, model)
+                        # # mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
+                        # print(torch.norm(retrieval_models[model][layer].cpu() - state_dicts[model][layer].cpu()))
                     else:
                         retrieval_models[model][layer] = compressed_layers[layer]
-                # if has_absorber:
-                #     if layer in retrieval_context['absorber']:
-                #         retrieval_models['absorber'][layer] = compressed_layers[layer] * retrieval_context['absorber'][layer]
-                #     else:
-                #         retrieval_models['absorber'][layer] = compressed_layers[layer]
             elif self.config.mode == "columnwise_svd":
                 if layer in retrieval_context_svd:
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
                     retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # wxhxn to nxhxw
                     for i, model in enumerate(models):
                         retrieval_models[model][layer] = retrieved_layer[i]
+                        # analysis
+                        print(layer, model)
+                        # mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
+                        print(torch.norm(retrieval_models[model][layer].cpu() - state_dicts[model][layer].cpu()))
                 else:
                     for model in models:
                         retrieval_models[model][layer] = compressed_layers[layer]
-            # elif self.config.mode == "columnwise_svd":
-            #     if layer in retrieval_context_svd:
-            #         retrieved_layer = [[] for _ in range(len(models))]
-            #         for i in range(len(retrieval_context_svd[layer])):
-            #             retrieved_col = compressed_layers[layer][i] @ retrieval_context_svd[layer][i]
-            #             for j, model in enumerate(models):
-            #                 retrieved_layer[j].append(retrieved_col[:, j].unsqueeze(1))
-            #         retrieved_layer = [torch.hstack(retrieved_layer[i]) for i in range(len(models))]
-            #         for i, model in enumerate(models):
-            #             retrieval_models[model][layer] = retrieved_layer[i]
-            #     else:
-            #         for model in models:
-            #             retrieval_models[model][layer] = compressed_layers[layer]
             elif self.config.mode == "full_matrix_svd":
+                operation, stack = self.config.joint_matrix_mode.split('_')
                 if layer in retrieval_context_svd:
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
+                    if stack == "hstack":
+                        retrieved_layer = torch.split(retrieved_layer, shape[-1], dim=1)
+                    elif stack == "vstack":
+                        retrieved_layer = torch.split(retrieved_layer, shape[-2], dim=0)
+                    else:
+                        raise ValueError(f"Unsupported stack: {stack}")
+                    if operation == "flatten":
+                        retrieved_layer = [retrieved_layer[i].reshape(shape) for i in range(len(models))]
+                    elif operation == "nop":
+                        retrieved_layer = [retrieved_layer[i] for i in range(len(models))]
+                    else:
+                        raise ValueError(f"Unsupported operation: {operation}")
+                    
                     for i, model in enumerate(models):
-                        retrieval_models[model][layer] = retrieved_layer[:, i].reshape(state_dicts[model][layer].shape)
+                        retrieval_models[model][layer] = retrieved_layer[i]
                 else:
                     for model in models:
                         retrieval_models[model][layer] = compressed_layers[layer]
@@ -438,6 +435,31 @@ class SuperposedTaskArithmeticAlgorithm(
                 retrieved_model = deepcopy(pretrained_model)
                 retrieved_model.load_state_dict(state_dict)
                 models[model_name] = retrieved_model
+
+                # analysis of the task vectors
+                # layers = task_vectors[list(task_vectors.keys())[0]].keys()
+                # target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
+                # for layer_idx, layer in enumerate(layers):
+                #     target_flag = target_layer_flags[layer_idx]
+                #     if not target_flag:
+                #         continue
+                #     print(layer, model_name)
+                #     mat_diff(retrieved_task_vectors[model_name][layer].cpu(), task_vectors[model_name][layer].cpu())
+
+                # analysis of the full model
+                # model = modelpool.load_model(model_name)
+                # layers = task_vectors[list(task_vectors.keys())[0]].keys()
+                # target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
+                # for layer_idx, layer in enumerate(layers):
+                #     target_flag = target_layer_flags[layer_idx]
+                #     if not target_flag:
+                #         continue
+                #     print(layer, model_name)
+                #     mat_diff(retrieved_model.state_dict(keep_vars=True)[layer].cpu(), model.state_dict(keep_vars=True)[layer].cpu())
+                
+                model = modelpool.load_model(model_name)
+                print(f"Cosine similarity: {cosine_similarity_model(retrieved_model, model)}")
+
 
         self.print_profile_summary()
         return models
