@@ -16,6 +16,7 @@ from fusion_bench.utils.state_dict_arithmetic import (
     state_dict_sub,
     state_dict_avg,
 )
+from fusion_bench.utils.parameters import count_parameters
 
 Module = TypeVar("Module")
 
@@ -178,6 +179,8 @@ class SuperposedAlgorithmBase(
         retrieval_models = deepcopy(state_dicts)
         target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
 
+        metadata = {}
+
         if 'absorber' in models:
             models.remove('absorber')
             absorber = state_dicts['absorber']
@@ -323,16 +326,19 @@ class SuperposedAlgorithmBase(
             
             compressed_layers[layer] = compressed_layer
 
-
-        # 
-
-
-        # retrieve
-        for layer in layers:
+        # retrieve: for purpose of benchmarking, retrieve all models at once. In practice, retrieval should be done per model.
+        nonzero_param_count = 0
+        for layer_idx, layer in enumerate(layers):
             shape = state_dicts[models[0]][layer].shape
-            if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "manual_absorption", "optimal_absorption"]:
+            target_flag = target_layer_flags[layer_idx]
+            nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
+            if not target_flag:
                 for model in models:
-                    if layer in retrieval_context[model]:
+                    retrieval_models[model][layer] = compressed_layers[layer]
+            else:
+                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "manual_absorption", "optimal_absorption"]:
+                    for model in models:
+                        nonzero_param_count += torch.count_nonzero(retrieval_context[model][layer])
                         if retrieval_context[model][layer].shape[0] == 1:
                             retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
                         else:
@@ -341,25 +347,20 @@ class SuperposedAlgorithmBase(
                         # print(layer, model)
                         # # mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
                         # print(torch.norm(retrieval_models[model][layer].cpu() - state_dicts[model][layer].cpu()))
-                    else:
-                        retrieval_models[model][layer] = compressed_layers[layer]
-            elif self.config.mode == "columnwise_svd":
-                if layer in retrieval_context_svd:
+                elif self.config.mode == "columnwise_svd":
+                    nonzero_param_count += torch.count_nonzero(retrieval_context_svd[layer])
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
                     retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # wxhxn to nxhxw
-                    for i, model in enumerate(models):
-                        retrieval_models[model][layer] = retrieved_layer[i]
+                    for model_idx, model in enumerate(models):
+                        retrieval_models[model][layer] = retrieved_layer[model_idx]
                         # analysis
                         print(layer, model)
                         # mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
                         print(torch.norm(retrieval_models[model][layer].cpu() - state_dicts[model][layer].cpu()))
-                else:
-                    for model in models:
-                        retrieval_models[model][layer] = compressed_layers[layer]
-            elif self.config.mode == "full_matrix_svd":
-                operation, stack = self.config.joint_matrix_mode.split('_')
-                if layer in retrieval_context_svd:
+                elif self.config.mode == "full_matrix_svd":
+                    nonzero_param_count += torch.count_nonzero(retrieval_context_svd[layer])
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
+                    operation, stack = self.config.joint_matrix_mode.split('_')
                     if stack == "hstack":
                         retrieved_layer = torch.split(retrieved_layer, shape[-1], dim=1)
                     elif stack == "vstack":
@@ -372,16 +373,12 @@ class SuperposedAlgorithmBase(
                         retrieved_layer = [retrieved_layer[i] for i in range(len(models))]
                     else:
                         raise ValueError(f"Unsupported operation: {operation}")
-                    
-                    for i, model in enumerate(models):
-                        retrieval_models[model][layer] = retrieved_layer[i]
+                    for model_idx, model in enumerate(models):
+                        retrieval_models[model][layer] = retrieved_layer[model_idx]
                 else:
-                    for model in models:
-                        retrieval_models[model][layer] = compressed_layers[layer]
-            else:
-                raise ValueError(f"Unsupported mode: {self.config.mode}")
+                    raise ValueError(f"Unsupported mode: {self.config.mode}")
             
-            # shift the layers back
+        # shift the layers back
         if self.config.shift_layers != 0:
             temp_retrieval_models = deepcopy(retrieval_models)
             for model_idx, model in enumerate(models):
@@ -389,7 +386,6 @@ class SuperposedAlgorithmBase(
                     target_flag = target_layer_flags[layer_idx]
                     if not target_flag:
                         continue
-                    # Extract the numeric part of the layer using split and isdigit
                     layer_parts = layer.split('.')
                     layer_number = next((int(part) for part in layer_parts if part.isdigit()), None)
                     if layer_number is None:
@@ -400,7 +396,12 @@ class SuperposedAlgorithmBase(
                     temp_retrieval_models[model][new_layer] = retrieval_models[model][layer]
             retrieval_models = temp_retrieval_models
 
-        return retrieval_models
+
+        # metadata
+        metadata['nonzero_param_count'] = nonzero_param_count
+
+
+        return retrieval_models, metadata
 
 
 class SuperposedTaskArithmeticAlgorithm(
@@ -427,7 +428,7 @@ class SuperposedTaskArithmeticAlgorithm(
             task_vectors[model_name] = task_vector
 
         with self.profile("compress and retrieve"):
-            retrieved_task_vectors = self._compress_and_retrieve(task_vectors)
+            retrieved_task_vectors, metadata = self._compress_and_retrieve(task_vectors)
         with self.profile("retrieve models"):
             for model_name in modelpool.model_names:
                 retrieved_task_vector = state_dict_mul(retrieved_task_vectors[model_name], self.config.scaling_factor)
@@ -459,8 +460,9 @@ class SuperposedTaskArithmeticAlgorithm(
                 
                 model = modelpool.load_model(model_name)
                 print(f"Cosine similarity: {cosine_similarity_model(retrieved_model, model)}")
-
-
+        with self.profile("metadata"):
+            metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
+            metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
         self.print_profile_summary()
         return models
 
@@ -472,7 +474,7 @@ class SuperposedModelSoupAlgorithm(
     def run(self, modelpool: ModelPool):
         modelpool = to_modelpool(modelpool)
         log.info(
-            f"Compressing models using superposed model soup."
+            f"Compressing models using superposed model soup.\n"
             f"Models: {modelpool.model_names}")
         models = {}
 
@@ -484,13 +486,15 @@ class SuperposedModelSoupAlgorithm(
             state_dicts['absorber'] = absorber_state_dict
 
         with self.profile("compress and retrieve"):
-            retrieved_state_dicts = self._compress_and_retrieve(state_dicts)
+            retrieved_state_dicts, metadata = self._compress_and_retrieve(state_dicts)
         with self.profile("retrieve models"):
-            for model_name in modelpool.model_names:
+            for model_idx, model_name in enumerate(modelpool.model_names):
                 retrieved_state_dict = retrieved_state_dicts[model_name]
                 retrieved_model = modelpool.load_model(model_name)  # TODO: avoid repeated loading
                 retrieved_model.load_state_dict(retrieved_state_dict)
-                models[model_name] = retrieved_model
-
+                models[model_name] = retrieved_model          
+        with self.profile("metadata"):
+            metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
+            metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
         self.print_profile_summary()
         return models
