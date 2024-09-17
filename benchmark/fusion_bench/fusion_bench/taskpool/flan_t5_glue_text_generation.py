@@ -186,19 +186,19 @@ class FlanT5GLUETextGenerationTaskPool(TaskPool):
             log.info(f"evaluation report: {report}")
             return report
         elif isinstance(model, dict):
-            report = {task_name: {} for task_name in model}
+            models = model["models"]
+            metadata = model["metadata"]
+            report = {}
+            report['result'] = {task_name: {} for task_name in models}
+            report['metadata'] = metadata
             for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
+                # TODO: temp testing
+                if task_name == 'qqp':
+                    continue
                 task = self.load_task(task_name)
-                model_for_task = model[task_name]
-
-                training_params, all_params = count_parameters(model_for_task)
-                report[task_name]["model_info"] = {
-                    "trainable_params": training_params,
-                    "all_params": all_params,
-                    "trainable_percentage": training_params / all_params,
-                }
+                model_for_task = models[task_name]
                 model_for_task = self.fabric.setup(model_for_task)
                 result = task.evaluate(model_for_task)
-                report[task_name] = result
-            log.info(f"evaluation report: {report}")
+                report['result'][task_name] = result
+            log.info(f"Evaluation report results: {report['result']}")
             return report

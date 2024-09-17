@@ -142,7 +142,6 @@ class LightningProgram(LightningFabricMixin):
                 report.update(merged_model)
             else:
                 report = taskpool.evaluate(merged_model)  # handle multi-model compression within taskpools
-            print(report)
             return report
         elif isinstance(merged_model, Iterable):
             return [
@@ -170,7 +169,7 @@ class LightningProgram(LightningFabricMixin):
             )
             modelpool.setup_taskpool(taskpool)
             report = self.evaluate_merged_model(taskpool, merged_model)
-            print(report)
+            print(report['result'])
             if cfg.get("save_report", False):
                 # save report (Dict) to a file
                 # if the directory of `save_report` does not exists, create it

@@ -4,6 +4,7 @@ from typing import List, Mapping, TypeVar, Union
 
 import torch
 from torch import Tensor, nn
+import torch.nn.functional as F
 import numpy as np
 
 from fusion_bench.method.base_algorithm import ModelFusionAlgorithm
@@ -88,6 +89,73 @@ def cosine_similarity_model(model1, model2):
     return dot_product / (torch.sqrt(norm1) * torch.sqrt(norm2))
 
 
+def compare_models(state_dict1, state_dict2):
+    results = {
+        'layerwise_l2': {},
+        'layerwise_cosine_similarity': {},
+        'total_l2': None,
+        'average_l2': None,
+        'total_cosine_similarity': None,
+        'average_cosine_similarity': None
+    }
+    # Initialize lists to store flattened parameters
+    params1_list = []
+    params2_list = []
+
+    keys1 = set(state_dict1.keys())
+    keys2 = set(state_dict2.keys())
+    common_keys = keys1 & keys2
+    if keys1 != keys2:
+        print("Warning: State dicts have different keys. Comparison will be made on common keys only.")
+    num_layers = len(common_keys)
+
+    for key in common_keys:
+        tensor1 = state_dict1[key].float()
+        tensor2 = state_dict2[key].float()
+
+        # Compute L2 norm difference
+        l2_diff = torch.norm(tensor1 - tensor2, p=2)
+        results['layerwise_l2'][key] = l2_diff.item()
+
+        # Compute cosine similarity
+        tensor1_flat = tensor1.reshape(-1)
+        tensor2_flat = tensor2.reshape(-1)
+        cos_sim = F.cosine_similarity(tensor1_flat, tensor2_flat, dim=0)
+        results['layerwise_cosine_similarity'][key] = cos_sim.item()
+
+        # Collect parameters for total metrics
+        params1_list.append(tensor1_flat)
+        params2_list.append(tensor2_flat)
+
+    # Compute total metrics over all parameters
+    if params1_list and params2_list:
+        params1 = torch.cat(params1_list)
+        params2 = torch.cat(params2_list)
+        # Compute total L2 norm difference
+        total_l2_difference = torch.norm(params1 - params2, p=2).item()
+        results['total_l2'] = total_l2_difference
+        # Compute total cosine similarity
+        total_cosine_similarity = F.cosine_similarity(params1, params2, dim=0).item()
+        results['total_cosine_similarity'] = total_cosine_similarity
+    else:
+        results['total_l2'] = None
+        results['total_cosine_similarity'] = None
+
+    # Compute average metrics
+    if num_layers > 0:
+        average_l2 = sum(results['layerwise_l2'].values()) / num_layers
+        average_cosine_similarity = sum(results['layerwise_cosine_similarity'].values()) / num_layers
+        results['average_l2'] = average_l2
+        results['average_cosine_similarity'] = average_cosine_similarity
+    else:
+        results['average_l2'] = None
+        results['average_cosine_similarity'] = None
+
+    return results
+
+
+
+
 def sample_haar_orthogonal_matrix(n, device=None, seed=None):
     """
     Samples a random orthogonal matrix from the Haar distribution
@@ -145,7 +213,40 @@ class SuperposedAlgorithmBase(
         return (U[:, :r] @ torch.diag(S[:r])).cpu(), V.t()[:r, :].cpu()
     
     @staticmethod
+    def svd_decomposition_bm(A, r_most, r_mid):
+        if torch.cuda.is_available():
+            A = A.cuda()
+        
+        # Perform SVD
+        U, S, V = torch.svd(A)
+        
+        # Get the most significant 'r_most' dimensions
+        U_most = U[:, :r_most]
+        S_most = S[:r_most]
+        V_most = V[:, :r_most]
+        
+        # Get the middle 'r_mid' dimensions
+        start_mid = len(S) // 2 - r_mid // 2
+        end_mid = start_mid + r_mid
+        U_mid = U[:, start_mid:end_mid]
+        S_mid = S[start_mid:end_mid]
+        V_mid = V[:, start_mid:end_mid]
+        
+        # Combine the results into two sets
+        U_combined = torch.cat([U_most, U_mid], dim=1)
+        S_combined = torch.cat([S_most, S_mid])
+        V_combined = torch.cat([V_most, V_mid], dim=1)
+        
+        return (U_combined @ torch.diag(S_combined)).cpu(), V_combined.t().cpu()
+    
+    @staticmethod
     def _get_rank(A, rank):
+        if isinstance(rank, str):
+            r1, r2 = rank.split('-')
+            # FIXME
+            r1 = int(float(r1) * min(A.shape))
+            r2 = int(float(r2) * min(A.shape))
+            return r1, r2
         if isinstance(rank, int):
             return rank
         elif isinstance(rank, float):
@@ -179,7 +280,11 @@ class SuperposedAlgorithmBase(
         retrieval_models = deepcopy(state_dicts)
         target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
 
-        metadata = {}
+        metadata = {
+            'nonzero_param_count': 0,
+            'task_vector_retrieval_similarity': {},
+            'model_retrieval_similarity': {},
+        }
 
         if 'absorber' in models:
             models.remove('absorber')
@@ -279,7 +384,10 @@ class SuperposedAlgorithmBase(
                     else:
                         raise ValueError(f"Unsupported stack: {stack}")
                     rank = self._get_rank(joint_matrix, self.config.rank)
-                    A, B = self.svd_decomposition(joint_matrix, rank)
+                    if isinstance(rank, tuple): # TODO: temp implementation
+                        A, B = self.svd_decomposition_bm(joint_matrix, rank[0], rank[1])
+                    else:
+                        A, B = self.svd_decomposition(joint_matrix, rank)
                     compressed_layer = A
                     retrieval_context_svd[layer] = B
                 elif self.config.mode == "manual_absorption": # very similar to task arithmetic
@@ -398,7 +506,7 @@ class SuperposedAlgorithmBase(
 
 
         # metadata
-        metadata['nonzero_param_count'] = nonzero_param_count
+        metadata['nonzero_param_count'] = nonzero_param_count.item()
 
 
         return retrieval_models, metadata
@@ -428,43 +536,24 @@ class SuperposedTaskArithmeticAlgorithm(
             task_vectors[model_name] = task_vector
 
         with self.profile("compress and retrieve"):
-            retrieved_task_vectors, metadata = self._compress_and_retrieve(task_vectors)
+            retrieved_task_vectors, metadata = self._compress_and_retrieve(deepcopy(task_vectors))
         with self.profile("retrieve models"):
             for model_name in modelpool.model_names:
                 retrieved_task_vector = state_dict_mul(retrieved_task_vectors[model_name], self.config.scaling_factor)
-                state_dict = state_dict_add(pretrained_model.state_dict(keep_vars=True), retrieved_task_vector)
+                retrieved_state_dict = state_dict_add(pretrained_model.state_dict(keep_vars=True), retrieved_task_vector)
                 retrieved_model = deepcopy(pretrained_model)
-                retrieved_model.load_state_dict(state_dict)
+                retrieved_model.load_state_dict(retrieved_state_dict)
                 models[model_name] = retrieved_model
 
-                # analysis of the task vectors
-                # layers = task_vectors[list(task_vectors.keys())[0]].keys()
-                # target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
-                # for layer_idx, layer in enumerate(layers):
-                #     target_flag = target_layer_flags[layer_idx]
-                #     if not target_flag:
-                #         continue
-                #     print(layer, model_name)
-                #     mat_diff(retrieved_task_vectors[model_name][layer].cpu(), task_vectors[model_name][layer].cpu())
-
-                # analysis of the full model
-                # model = modelpool.load_model(model_name)
-                # layers = task_vectors[list(task_vectors.keys())[0]].keys()
-                # target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
-                # for layer_idx, layer in enumerate(layers):
-                #     target_flag = target_layer_flags[layer_idx]
-                #     if not target_flag:
-                #         continue
-                #     print(layer, model_name)
-                #     mat_diff(retrieved_model.state_dict(keep_vars=True)[layer].cpu(), model.state_dict(keep_vars=True)[layer].cpu())
-                
                 model = modelpool.load_model(model_name)
-                print(f"Cosine similarity: {cosine_similarity_model(retrieved_model, model)}")
+                metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name])
+                metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, model.state_dict(keep_vars=True))          
+
         with self.profile("metadata"):
             metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
             metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
         self.print_profile_summary()
-        return models
+        return {"models": models, "metadata": metadata}
 
 
 class SuperposedModelSoupAlgorithm(
@@ -486,15 +575,16 @@ class SuperposedModelSoupAlgorithm(
             state_dicts['absorber'] = absorber_state_dict
 
         with self.profile("compress and retrieve"):
-            retrieved_state_dicts, metadata = self._compress_and_retrieve(state_dicts)
+            retrieved_state_dicts, metadata = self._compress_and_retrieve(deepcopy(state_dicts))
         with self.profile("retrieve models"):
             for model_idx, model_name in enumerate(modelpool.model_names):
                 retrieved_state_dict = retrieved_state_dicts[model_name]
                 retrieved_model = modelpool.load_model(model_name)  # TODO: avoid repeated loading
                 retrieved_model.load_state_dict(retrieved_state_dict)
-                models[model_name] = retrieved_model          
+                models[model_name] = retrieved_model
+                metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, state_dicts[model_name])          
         with self.profile("metadata"):
             metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
             metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
         self.print_profile_summary()
-        return models
+        return {"models": models, "metadata": metadata}

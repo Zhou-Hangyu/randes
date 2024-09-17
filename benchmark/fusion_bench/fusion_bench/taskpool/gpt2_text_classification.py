@@ -22,6 +22,8 @@ from fusion_bench.dataset.gpt2_glue import TokenizedGLUE
 from fusion_bench.taskpool import TaskPool
 from fusion_bench.tasks import BaseTask
 
+from fusion_bench.utils.parameters import count_parameters
+
 log = logging.getLogger(__name__)
 
 
@@ -72,13 +74,9 @@ class GPT2ClassificationTask(BaseTask):
         return classifier
 
     @torch.no_grad()
-    def evaluate(self, model: GPT2Model | dict):
+    def evaluate(self, model: GPT2Model):
         accuracy = Accuracy("multiclass", num_classes=self.num_classes)
         loss_metric = MeanMetric()
-        if isinstance(model, dict):  # for multi-model compression
-            dataset = self.config.dataset.name
-            log.info(f"Evaluating multi-model compression on {dataset}.")
-            model = model[dataset]
         model: GPT2ForSequenceClassification = self.get_classifier(model)
         model = self._fabric.setup(model)
 
@@ -174,3 +172,35 @@ class GPT2TextClassificationTaskPool(TaskPool):
         task._taskpool = self
 
         return task
+    
+    # reimplementation for multi-model compression model
+    def evaluate(self, model: GPT2Model | dict):
+        """ Borrowed from TaskPool
+        """
+        if isinstance(model, GPT2Model):
+            report = {}
+            training_params, all_params = count_parameters(model)
+            report["model_info"] = {
+                "trainable_params": training_params,
+                "all_params": all_params,
+                "trainable_percentage": training_params / all_params,
+            }
+            for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
+                task = self.load_task(task_name)
+                result = task.evaluate(model)
+                report[task_name] = result
+            log.info(f"evaluation report: {report}")
+            return report
+        elif isinstance(model, dict):  # for multi-model compression
+            models = model["models"]
+            metadata = model["metadata"]
+            report = {}
+            report['result'] = {task_name: {} for task_name in models}
+            report['metadata'] = metadata
+            for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
+                task = self.load_task(task_name)
+                model_for_task = models[task_name]
+                result = task.evaluate(model_for_task)
+                report['result'][task_name] = result
+            log.info(f"Evaluation report results: {report['result']}")
+            return report

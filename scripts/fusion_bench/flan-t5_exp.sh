@@ -115,7 +115,9 @@ target_layer="[mlp_w,attn_w]"
 # target_layer="[mlp_w]"
 
 joint_matrix_mode=nop_hstack
-rank=1.0
+rank=0.2-0.2
+# rank=0.4
+# rank=1.0
 # rank=0.5
 # rank=0.05
 # rank=0.01

@@ -177,21 +177,17 @@ class CLIPImageClassificationTaskPool(TaskPool):
                     json.dump(report, fp)
             return report
         elif isinstance(model, dict):  # for multi-model compression
-            report = {task_name: {} for task_name in model}
+            models = model["models"]
+            metadata = model["metadata"]
+            report = {}
+            report["result"] = {task_name: {} for task_name in models}
+            report["metadata"] = metadata
             for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
                 task = self.load_task(task_name)    
-
-                self.clip_model.vision_model = model[task_name]
-                training_params, all_params = count_parameters(model[task_name])
-                report[task_name]["model_info"] = {
-                    "trainable_params": training_params,
-                    "all_params": all_params,
-                    "trainable_percentage": training_params / all_params,
-                }
-
+                self.clip_model.vision_model = models[task_name]
                 result = task.evaluate(self.clip_model)
-                report[task_name] = result
-            log.info(f"Results for taskpool {self.config.name}: {report}")
+                report['result'][task_name] = result
+            log.info(f"Evaluation report results: {report['result']}")
             if self._fabric.is_global_zero and len(self._fabric._loggers) > 0:
                 with open(
                     os.path.join(self._fabric.logger.log_dir, "report.json"), "w"
