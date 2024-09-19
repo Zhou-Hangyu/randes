@@ -6,4 +6,6 @@ random_seed: 42 # for random_binary_diagonal_matrix
 different_across_layers: True
 joint_matrix_mode: flatten_hstack
 rank: 1 # for columnwise svd
+random_components: False
 shift_layers: 0
+debug: 0

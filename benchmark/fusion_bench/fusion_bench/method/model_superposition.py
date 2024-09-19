@@ -1,6 +1,7 @@
 import logging
 from copy import deepcopy
 from typing import List, Mapping, TypeVar, Union
+from collections import OrderedDict
 
 import torch
 from torch import Tensor, nn
@@ -19,22 +20,79 @@ from fusion_bench.utils.state_dict_arithmetic import (
 )
 from fusion_bench.utils.parameters import count_parameters
 
+import torch
+from typing import List, Tuple
+
 Module = TypeVar("Module")
 
 log = logging.getLogger(__name__)
 
 
-def cosine_similarity_matrix(matrix1, matrix2):
-    if matrix1.shape != matrix2.shape:
+def svd_and_partition(A: torch.Tensor, num_chunks: int = 3) -> Tuple[List[torch.Tensor], List[torch.Tensor], List[torch.Tensor]]:
+    U, S, V = torch.svd(A)
+    singular_values = len(S)
+    chunk_size = singular_values // num_chunks
+    U_chunks, S_chunks, V_chunks = [], [], []
+    
+    for i in range(num_chunks):
+        start_idx = i * chunk_size
+        end_idx = singular_values if i == num_chunks - 1 else start_idx + chunk_size
+        
+        U_chunks.append(U[:, start_idx:end_idx])
+        S_chunks.append(S[start_idx:end_idx])
+        V_chunks.append(V[:, start_idx:end_idx])
+    
+    return U_chunks, S_chunks, V_chunks
+
+def project_onto_subspace(U_chunk: torch.Tensor, S_chunk: torch.Tensor, V_chunk: torch.Tensor, A: torch.Tensor, B: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    A_chunk_approx = U_chunk.T @ A @ V_chunk
+    B_projected = U_chunk.T @ B @ V_chunk
+    return A_chunk_approx, B_projected
+
+def measure_similarity(A_chunk: torch.Tensor, B_projected: torch.Tensor) -> Tuple[float, float]:
+    frobenius_similarity = torch.norm(A_chunk - B_projected, p='fro').item()
+    A_flat, B_flat = A_chunk.flatten(), B_projected.flatten()
+    cosine_similarity = torch.nn.functional.cosine_similarity(A_flat.unsqueeze(0), B_flat.unsqueeze(0)).item()
+    return frobenius_similarity, cosine_similarity
+
+def compute_svd_subspace_similarity(A: torch.Tensor, B: torch.Tensor, num_chunks: int = 3) -> List[dict]:
+    U_chunks, S_chunks, V_chunks = svd_and_partition(A, num_chunks)
+    similarities = []
+    for i in range(num_chunks):
+        A_chunk, B_projected = project_onto_subspace(U_chunks[i], S_chunks[i], V_chunks[i], A, B)
+        frob_sim, cos_sim = measure_similarity(A_chunk, B_projected)
+        similarities.append({
+            "subspace": i + 1,
+            "frobenius_similarity": frob_sim,
+            "cosine_similarity": cos_sim
+        })
+    return similarities
+
+
+
+def cosine_similarity(tensor1, tensor2):
+    if tensor1.shape != tensor2.shape:
         raise ValueError("Matrices must have the same shape")
-    vec1 = matrix1.flatten()
-    vec2 = matrix2.flatten()
+    vec1 = tensor1.flatten()
+    vec2 = tensor2.flatten()
     dot_product = torch.sum(vec1 * vec2)
     norm1 = torch.sqrt(torch.sum(vec1 ** 2))
     norm2 = torch.sqrt(torch.sum(vec2 ** 2))
     if norm1 == 0 or norm2 == 0:
         return 0.0
     return dot_product / (norm1 * norm2)
+
+def pairwise_cosine_similarity_matrix(tensors: List[torch.Tensor]) -> torch.Tensor:
+    if torch.cuda.is_available():
+        tensors = [tensor.cuda() for tensor in tensors]
+    n = len(tensors)
+    similarity_matrix = torch.zeros((n, n))
+    for i in range(n):
+        for j in range(n):
+            similarity = cosine_similarity(tensors[i], tensors[j])
+            similarity_matrix[i, j] = similarity.item()
+    return similarity_matrix
+
 
 def matrix_difference_norm(A, B, norm_type='frobenius'):
     """
@@ -67,26 +125,10 @@ def matrix_difference_norm(A, B, norm_type='frobenius'):
         raise ValueError("Invalid norm type. Choose 'frobenius', '1', '2', 'inf', or 'nuclear'")
     
 def mat_diff(A, B):
-    cosine_sim = cosine_similarity_matrix(A, B)
+    cosine_sim = cosine_similarity(A, B)
     frobenius_norm = matrix_difference_norm(A, B)
     print(f"Cosine similarity: {cosine_sim}")
     print(f"Frobenius norm: {frobenius_norm}")
-
-def cosine_similarity_model(model1, model2):
-    dot_product = 0
-    norm1 = 0
-    norm2 = 0
-    
-    for key in model1.state_dict():
-        if key in model2.state_dict():
-            dot_product += torch.sum(model1.state_dict()[key] * model2.state_dict()[key])
-            norm1 += torch.sum(model1.state_dict()[key] ** 2)
-            norm2 += torch.sum(model2.state_dict()[key] ** 2)
-    
-    if norm1 == 0 or norm2 == 0:
-        return 0  # Avoid division by zero
-    
-    return dot_product / (torch.sqrt(norm1) * torch.sqrt(norm2))
 
 
 def compare_models(state_dict1, state_dict2):
@@ -187,6 +229,17 @@ class SuperposedAlgorithmBase(
     ModelFusionAlgorithm,
     SimpleProfilerMixin,
 ):
+    
+    def _compute_svd_subspace_similarities(self, original_state_dict: dict, retrieved_state_dict: dict) -> dict:
+        svd_similarities = {}
+        for layer_name, original_param in original_state_dict.items():
+            if original_param.dim() == 2:  # Only compute for 2D tensors (weight matrices)
+                retrieved_param = retrieved_state_dict[layer_name]
+                svd_similarities[layer_name] = compute_svd_subspace_similarity(
+                    original_param.float(), retrieved_param.float()
+                )
+        return svd_similarities
+
     def _load_state_dicts(self, modelpool: ModelPool):
         state_dicts = {}
         for model_name in modelpool.model_names:
@@ -239,13 +292,74 @@ class SuperposedAlgorithmBase(
         
         return (U_combined @ torch.diag(S_combined)).cpu(), V_combined.t().cpu()
     
+
+    @staticmethod
+    def svd_decomposition(A, r=None, r_most=None, r_mid=None, random_components=False):
+        """
+        Perform SVD decomposition with options for:
+        1. Truncated SVD with 'r' components (if r is provided and random_components=False).
+        2. Most significant 'r_most' and middle 'r_mid' components (if r_most and r_mid are provided).
+        3. Randomly selected 'r' components (if r is provided and random_components=True).
+
+        Args:
+            A (torch.Tensor): The input matrix to decompose.
+            r (int, optional): Number of components for standard or random SVD.
+            r_most (int, optional): Number of most significant components.
+            r_mid (int, optional): Number of middle components.
+            random_components (bool, optional): Whether to sample 'r' random components.
+
+        Returns:
+            (torch.Tensor, torch.Tensor): Two matrices resulting from the SVD decomposition.
+        """
+        if torch.cuda.is_available():
+            A = A.cuda()
+
+        # Perform SVD
+        U, S, V = torch.svd(A)
+
+        if r is not None and not random_components:
+            # Standard SVD decomposition with 'r' components
+            return (U[:, :r] @ torch.diag(S[:r])).cpu(), V.t()[:r, :].cpu()
+
+        elif r_most is not None and r_mid is not None:
+            # SVD decomposition with 'r_most' most significant and 'r_mid' middle components
+            # Most significant components
+            U_most = U[:, :r_most]
+            S_most = S[:r_most]
+            V_most = V[:, :r_most]
+
+            # Middle components
+            start_mid = len(S) // 2 - r_mid // 2
+            end_mid = start_mid + r_mid
+            U_mid = U[:, start_mid:end_mid]
+            S_mid = S[start_mid:end_mid]
+            V_mid = V[:, start_mid:end_mid]
+
+            # Combine the most and middle components
+            U_combined = torch.cat([U_most, U_mid], dim=1)
+            S_combined = torch.cat([S_most, S_mid])
+            V_combined = torch.cat([V_most, V_mid], dim=1)
+
+            return (U_combined @ torch.diag(S_combined)).cpu(), V_combined.t().cpu()
+
+        elif r is not None and random_components:
+            # SVD decomposition with random 'r' components
+            indices = torch.randperm(len(S))[:r]
+            U_rand = U[:, indices]
+            S_rand = S[indices]
+            V_rand = V[:, indices]
+
+            return (U_rand @ torch.diag(S_rand)).cpu(), V_rand.t().cpu()
+
+        else:
+            raise ValueError("Invalid combination of arguments. Provide correct parameters.")
+
     @staticmethod
     def _get_rank(A, rank):
         if isinstance(rank, str):
             r1, r2 = rank.split('-')
-            # FIXME
-            r1 = int(float(r1) * min(A.shape))
-            r2 = int(float(r2) * min(A.shape))
+            r1 = int(float(r1) * min(A.shape)) if '.' in r1 else int(r1)
+            r2 = int(float(r2) * min(A.shape)) if '.' in r2 else int(r2)
             return r1, r2
         if isinstance(rank, int):
             return rank
@@ -275,6 +389,7 @@ class SuperposedAlgorithmBase(
         layers = state_dicts[list(state_dicts.keys())[0]].keys()
         models = list(state_dicts.keys())
         compressed_layers = {}
+        compression_context = {model: {} for model in models}
         retrieval_context = {model: {} for model in models}
         retrieval_context_svd = {}
         retrieval_models = deepcopy(state_dicts)
@@ -313,6 +428,12 @@ class SuperposedAlgorithmBase(
                     temp_state_dicts[model][new_layer] = state_dicts[model][layer]
             state_dicts = temp_state_dicts
 
+        # for analysis purposes
+        if self.config.debug >= 2:
+            test_models = models[:0]
+            target_layers_old = {model: OrderedDict() for model in models}
+            target_layers_new = {model: {model: OrderedDict() for model in models} for model in test_models}
+
         # compress
         for layer_idx, layer in enumerate(layers):
             shape = state_dicts[models[0]][layer].shape
@@ -329,6 +450,9 @@ class SuperposedAlgorithmBase(
                         else:
                             compressed_layer += state_dicts[model][layer]
             else:
+                if self.config.debug >= 2:
+                    for model in models:
+                        target_layers_old[model][layer] = state_dicts[model][layer]
                 if self.config.mode == "random_binary_diagonal_matrix":
                     for model_idx, model in enumerate(models):
                         if self.config.different_across_layers:
@@ -340,11 +464,16 @@ class SuperposedAlgorithmBase(
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
                         context = torch.from_numpy(context)
                         np.random.set_state(numpy_state)
+                        compression_context[model][layer] = context # for analysis purposes
                         retrieval_context[model][layer] = context
                         if compressed_layer is None:
                             compressed_layer = state_dicts[model][layer] * context
                         else:
                             compressed_layer += state_dicts[model][layer] * context
+                    if self.config.debug >= 2:
+                        for retrieval_model in test_models:
+                            for model in models:
+                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] * compression_context[model][layer] * retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "random_rotation_matrix":
                     for model_idx, model in enumerate(models):
                         if self.config.different_across_layers:
@@ -352,11 +481,16 @@ class SuperposedAlgorithmBase(
                         else:
                             seed = self.config.random_seed + model_idx
                         context = sample_haar_orthogonal_matrix(shape[-1], device='cuda:0', seed=seed)
+                        compression_context[model][layer] = context # for analysis purposes
                         retrieval_context[model][layer] = context.t()
                         if compressed_layer is None:
                             compressed_layer = state_dicts[model][layer] @ context
                         else:
                             compressed_layer += state_dicts[model][layer] @ context
+                    if self.config.debug >= 2:
+                        for retrieval_model in test_models:
+                            for model in models:
+                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "columnwise_svd":
                     matrices = torch.stack([state_dicts[model][layer] for model in models])
                     matrices = torch.swapaxes(matrices, 0, 2)
@@ -364,7 +498,7 @@ class SuperposedAlgorithmBase(
                     Bs = []
                     rank = self._get_rank(matrices[0], self.config.rank)
                     for i in range(shape[-1]):
-                        A, B = self.svd_decomposition(matrices[i], rank)
+                        A, B = self.svd_decomposition(matrices[i], r=rank, random_components=self.config.random_components)
                         As.append(A)
                         Bs.append(B)
                     compressed_layer = torch.stack(As)
@@ -372,7 +506,7 @@ class SuperposedAlgorithmBase(
                 elif self.config.mode == "full_matrix_svd":
                     operation, stack = self.config.joint_matrix_mode.split('_')
                     if operation == "flatten":
-                        matrices = [state_dicts[model][layer].flatten() for model in models]
+                        matrices = [state_dicts[model][layer].flatten().unsqueeze(1) for model in models]
                     elif operation == "nop":
                         matrices = [state_dicts[model][layer] for model in models]
                     else:
@@ -385,9 +519,10 @@ class SuperposedAlgorithmBase(
                         raise ValueError(f"Unsupported stack: {stack}")
                     rank = self._get_rank(joint_matrix, self.config.rank)
                     if isinstance(rank, tuple): # TODO: temp implementation
-                        A, B = self.svd_decomposition_bm(joint_matrix, rank[0], rank[1])
+                        A, B = self.svd_decomposition(joint_matrix, r_most=rank[0], r_mid=rank[1])
                     else:
-                        A, B = self.svd_decomposition(joint_matrix, rank)
+                        # A, B = self.svd_decomposition(joint_matrix, rank)
+                        A, B = self.svd_decomposition(joint_matrix, r=rank, random_components=self.config.random_components)
                     compressed_layer = A
                     retrieval_context_svd[layer] = B
                 elif self.config.mode == "manual_absorption": # very similar to task arithmetic
@@ -506,7 +641,17 @@ class SuperposedAlgorithmBase(
 
 
         # metadata
-        metadata['nonzero_param_count'] = nonzero_param_count.item()
+        if self.config.debug >= 2:
+            if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix"]:
+                # flatten the state_dict
+                target_layers = list(target_layers_old[models[0]].keys())
+                target_layers_old_flattened = torch.cat([target_layers_old[model][layer].flatten() for model in models for layer in target_layers])
+                metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(target_layers_old_flattened)
+                for retrieval_model in test_models:
+                    target_layers_new_flattened = torch.cat([target_layers_new[retrieval_model][model][layer].flatten() for model in models for layer in target_layers])
+                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(target_layers_new_flattened)
+        if self.config.debug >= 0:
+            metadata['nonzero_param_count'] = nonzero_param_count.item()
 
 
         return retrieval_models, metadata
@@ -546,12 +691,17 @@ class SuperposedTaskArithmeticAlgorithm(
                 models[model_name] = retrieved_model
 
                 model = modelpool.load_model(model_name)
-                metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name])
-                metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, model.state_dict(keep_vars=True))          
+                if self.config.debug >= 1:
+                    metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name])
+                    metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, model.state_dict(keep_vars=True))
+                    metadata['svd_subspace_similarities'] = self._compute_svd_subspace_similarities(
+                        model.state_dict(keep_vars=True), retrieved_state_dict
+                    )          
 
         with self.profile("metadata"):
-            metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
-            metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
+            if self.config.debug >= 0:
+                metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
+                metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
         self.print_profile_summary()
         return {"models": models, "metadata": metadata}
 
@@ -582,9 +732,14 @@ class SuperposedModelSoupAlgorithm(
                 retrieved_model = modelpool.load_model(model_name)  # TODO: avoid repeated loading
                 retrieved_model.load_state_dict(retrieved_state_dict)
                 models[model_name] = retrieved_model
-                metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, state_dicts[model_name])          
+                if self.config.debug >= 1:
+                    metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, state_dicts[model_name])
+                    metadata['svd_subspace_similarities'] = self._compute_svd_subspace_similarities(
+                        state_dicts[model_name], retrieved_state_dict
+                    )          
         with self.profile("metadata"):
-            metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
-            metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
+            if self.config.debug >= 0:
+                metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
+                metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
         self.print_profile_summary()
         return {"models": models, "metadata": metadata}
