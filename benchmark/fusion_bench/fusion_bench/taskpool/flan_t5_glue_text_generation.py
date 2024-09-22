@@ -192,9 +192,9 @@ class FlanT5GLUETextGenerationTaskPool(TaskPool):
             report['result'] = {task_name: {} for task_name in models}
             report['metadata'] = metadata
             for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
-                # TODO: temp testing
-                if task_name == 'qqp':
-                    continue
+                # # TODO: temp testing
+                # if task_name == 'qqp':
+                #     continue
                 task = self.load_task(task_name)
                 model_for_task = models[task_name]
                 model_for_task = self.fabric.setup(model_for_task)

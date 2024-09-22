@@ -17,6 +17,7 @@ from fusion_bench.utils.state_dict_arithmetic import (
     state_dict_mul,
     state_dict_sub,
     state_dict_avg,
+    state_dict_sum,
 )
 from fusion_bench.utils.parameters import count_parameters
 
@@ -27,6 +28,18 @@ Module = TypeVar("Module")
 
 log = logging.getLogger(__name__)
 
+
+def cosine_similarity(tensor1, tensor2):
+    if tensor1.shape != tensor2.shape:
+        raise ValueError("Matrices must have the same shape")
+    vec1 = tensor1.flatten()
+    vec2 = tensor2.flatten()
+    dot_product = torch.sum(vec1 * vec2)
+    norm1 = torch.sqrt(torch.sum(vec1 ** 2))
+    norm2 = torch.sqrt(torch.sum(vec2 ** 2))
+    if norm1 == 0 or norm2 == 0:
+        return 0.0
+    return dot_product / (norm1 * norm2)
 
 def svd_and_partition(A: torch.Tensor, num_chunks: int = 3) -> Tuple[List[torch.Tensor], List[torch.Tensor], List[torch.Tensor]]:
     U, S, V = torch.svd(A)
@@ -50,10 +63,10 @@ def project_onto_subspace(U_chunk: torch.Tensor, S_chunk: torch.Tensor, V_chunk:
     return A_chunk_approx, B_projected
 
 def measure_similarity(A_chunk: torch.Tensor, B_projected: torch.Tensor) -> Tuple[float, float]:
-    frobenius_similarity = torch.norm(A_chunk - B_projected, p='fro').item()
+    frobenius_similarity = torch.norm(A_chunk - B_projected, p='fro').item() / A_chunk.numel()
     A_flat, B_flat = A_chunk.flatten(), B_projected.flatten()
-    cosine_similarity = torch.nn.functional.cosine_similarity(A_flat.unsqueeze(0), B_flat.unsqueeze(0)).item()
-    return frobenius_similarity, cosine_similarity
+    cos_sim = cosine_similarity(A_flat.unsqueeze(0), B_flat.unsqueeze(0)).item()
+    return frobenius_similarity, cos_sim
 
 def compute_svd_subspace_similarity(A: torch.Tensor, B: torch.Tensor, num_chunks: int = 3) -> List[dict]:
     U_chunks, S_chunks, V_chunks = svd_and_partition(A, num_chunks)
@@ -69,19 +82,6 @@ def compute_svd_subspace_similarity(A: torch.Tensor, B: torch.Tensor, num_chunks
     return similarities
 
 
-
-def cosine_similarity(tensor1, tensor2):
-    if tensor1.shape != tensor2.shape:
-        raise ValueError("Matrices must have the same shape")
-    vec1 = tensor1.flatten()
-    vec2 = tensor2.flatten()
-    dot_product = torch.sum(vec1 * vec2)
-    norm1 = torch.sqrt(torch.sum(vec1 ** 2))
-    norm2 = torch.sqrt(torch.sum(vec2 ** 2))
-    if norm1 == 0 or norm2 == 0:
-        return 0.0
-    return dot_product / (norm1 * norm2)
-
 def pairwise_cosine_similarity_matrix(tensors: List[torch.Tensor]) -> torch.Tensor:
     if torch.cuda.is_available():
         tensors = [tensor.cuda() for tensor in tensors]
@@ -92,43 +92,6 @@ def pairwise_cosine_similarity_matrix(tensors: List[torch.Tensor]) -> torch.Tens
             similarity = cosine_similarity(tensors[i], tensors[j])
             similarity_matrix[i, j] = similarity.item()
     return similarity_matrix
-
-
-def matrix_difference_norm(A, B, norm_type='frobenius'):
-    """
-    Compute the norm of the difference between two matrices.
-
-    Parameters:
-    A (numpy.ndarray): First input matrix
-    B (numpy.ndarray): Second input matrix
-    norm_type (str): Type of norm to compute. Options are:
-                     'frobenius' (default), '1', '2', 'inf', 'nuclear'
-
-    Returns:
-    float: The computed norm of (A - B)
-
-    Raises:
-    ValueError: If matrices are not the same shape or if an invalid norm type is specified
-    """
-    if A.shape != B.shape:
-        raise ValueError("Matrices must have the same shape")
-
-    difference = A - B
-
-    if norm_type == 'frobenius':
-        return np.linalg.norm(difference, 'fro')
-    elif norm_type in ['1', '2', 'inf']:
-        return np.linalg.norm(difference, ord=norm_type)
-    elif norm_type == 'nuclear':
-        return np.linalg.norm(difference, 'nuc')
-    else:
-        raise ValueError("Invalid norm type. Choose 'frobenius', '1', '2', 'inf', or 'nuclear'")
-    
-def mat_diff(A, B):
-    cosine_sim = cosine_similarity(A, B)
-    frobenius_norm = matrix_difference_norm(A, B)
-    print(f"Cosine similarity: {cosine_sim}")
-    print(f"Frobenius norm: {frobenius_norm}")
 
 
 def compare_models(state_dict1, state_dict2):
@@ -156,14 +119,14 @@ def compare_models(state_dict1, state_dict2):
         tensor2 = state_dict2[key].float()
 
         # Compute L2 norm difference
-        l2_diff = torch.norm(tensor1 - tensor2, p=2)
+        l2_diff = torch.norm(tensor1 - tensor2, p=2) / tensor1.numel()
         results['layerwise_l2'][key] = l2_diff.item()
 
         # Compute cosine similarity
         tensor1_flat = tensor1.reshape(-1)
         tensor2_flat = tensor2.reshape(-1)
-        cos_sim = F.cosine_similarity(tensor1_flat, tensor2_flat, dim=0)
-        results['layerwise_cosine_similarity'][key] = cos_sim.item()
+        cos_sim = cosine_similarity(tensor1_flat, tensor2_flat).item()
+        results['layerwise_cosine_similarity'][key] = cos_sim
 
         # Collect parameters for total metrics
         params1_list.append(tensor1_flat)
@@ -174,10 +137,10 @@ def compare_models(state_dict1, state_dict2):
         params1 = torch.cat(params1_list)
         params2 = torch.cat(params2_list)
         # Compute total L2 norm difference
-        total_l2_difference = torch.norm(params1 - params2, p=2).item()
+        total_l2_difference = torch.norm(params1 - params2, p=2).item() / params1.numel()
         results['total_l2'] = total_l2_difference
         # Compute total cosine similarity
-        total_cosine_similarity = F.cosine_similarity(params1, params2, dim=0).item()
+        total_cosine_similarity = cosine_similarity(params1, params2).item()
         results['total_cosine_similarity'] = total_cosine_similarity
     else:
         results['total_l2'] = None
@@ -384,7 +347,7 @@ class SuperposedAlgorithmBase(
         target_flag = any(target_flags)
         return target_flag
 
-    def _compress_and_retrieve(self, state_dicts: dict):
+    def _compress_and_retrieve(self, state_dicts: dict, mode):
         # Assume the state_dicts have the same layers.
         layers = state_dicts[list(state_dicts.keys())[0]].keys()
         models = list(state_dicts.keys())
@@ -394,11 +357,14 @@ class SuperposedAlgorithmBase(
         retrieval_context_svd = {}
         retrieval_models = deepcopy(state_dicts)
         target_layer_flags = [self._target_layer_flag(layer) for layer in layers]
+        target_layers = [layer for layer, flag in zip(layers, target_layer_flags) if flag]
 
         metadata = {
             'nonzero_param_count': 0,
             'task_vector_retrieval_similarity': {},
             'model_retrieval_similarity': {},
+            'target_layers': target_layers,
+            'svd_subspace_similarities': {}
         }
 
         if 'absorber' in models:
@@ -430,7 +396,7 @@ class SuperposedAlgorithmBase(
 
         # for analysis purposes
         if self.config.debug >= 2:
-            test_models = models[:0]
+            test_models = models[:1]
             target_layers_old = {model: OrderedDict() for model in models}
             target_layers_new = {model: {model: OrderedDict() for model in models} for model in test_models}
 
@@ -446,9 +412,9 @@ class SuperposedAlgorithmBase(
                 else:
                     for model in models:
                         if compressed_layer is None:
-                            compressed_layer = state_dicts[model][layer]
+                            compressed_layer = deepcopy(state_dicts[model][layer])
                         else:
-                            compressed_layer += state_dicts[model][layer]
+                            compressed_layer += deepcopy(state_dicts[model][layer])
             else:
                 if self.config.debug >= 2:
                     for model in models:
@@ -483,6 +449,19 @@ class SuperposedAlgorithmBase(
                         context = sample_haar_orthogonal_matrix(shape[-1], device='cuda:0', seed=seed)
                         compression_context[model][layer] = context # for analysis purposes
                         retrieval_context[model][layer] = context.t()
+                        if compressed_layer is None:
+                            compressed_layer = state_dicts[model][layer] @ context
+                        else:
+                            compressed_layer += state_dicts[model][layer] @ context
+                    if self.config.debug >= 2:
+                        for retrieval_model in test_models:
+                            for model in models:
+                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
+                elif self.config.mode == "identity_matrix":
+                    for model_idx, model in enumerate(models):
+                        context = torch.eye(shape[-1])
+                        compression_context[model][layer] = context # for analysis purposes
+                        retrieval_context[model][layer] = context
                         if compressed_layer is None:
                             compressed_layer = state_dicts[model][layer] @ context
                         else:
@@ -535,9 +514,6 @@ class SuperposedAlgorithmBase(
                         retrieval_context[model][layer] = context
                         # compressed_layer += state_dicts[model][layer] * context
                         compressed_layer += state_dicts[model][layer] * (0.3*context)
-                    # analysis
-                    # mat_diff(compressed_layer, absorber[layer])
-                    # mat_diff(compressed_layer, state_dicts[models[0]][layer])
                 elif self.config.mode == "optimal_absorption":
                     def _construct_block_matrix_torch(matrices):
                         n = len(matrices)
@@ -561,7 +537,6 @@ class SuperposedAlgorithmBase(
                     m0 = absorber[layer].to('cuda') @ A
                     solutions = _solve_equation_torch(matrices, m0)
                     compressed_layer = sum([matrices[i] @ solutions[i] for i in range(len(models))]) + m0
-                    mat_diff(compressed_layer.cpu(), state_dicts[models[0]][layer].cpu())
                     for i, model in enumerate(models):
                         retrieval_context[model][layer] = torch.linalg.inv(solutions[i])
                 else:
@@ -574,32 +549,29 @@ class SuperposedAlgorithmBase(
         for layer_idx, layer in enumerate(layers):
             shape = state_dicts[models[0]][layer].shape
             target_flag = target_layer_flags[layer_idx]
-            nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
             if not target_flag:
+                if mode == "superposed_model_soup":
+                    # we don't count non-target layers for superposed task arithmetic
+                    # because they can be absorbed into the pretrained weights
+                    nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
                 for model in models:
                     retrieval_models[model][layer] = compressed_layers[layer]
             else:
-                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "manual_absorption", "optimal_absorption"]:
+                nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
+                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "identity_matrix", "manual_absorption", "optimal_absorption"]:
                     for model in models:
-                        nonzero_param_count += torch.count_nonzero(retrieval_context[model][layer])
+                        if self.config.mode not in ['identity_matrix']:
+                            nonzero_param_count += torch.count_nonzero(retrieval_context[model][layer])
                         if retrieval_context[model][layer].shape[0] == 1:
                             retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
                         else:
                             retrieval_models[model][layer] = compressed_layers[layer] @ retrieval_context[model][layer]
-                        # # analysis
-                        # print(layer, model)
-                        # # mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
-                        # print(torch.norm(retrieval_models[model][layer].cpu() - state_dicts[model][layer].cpu()))
                 elif self.config.mode == "columnwise_svd":
                     nonzero_param_count += torch.count_nonzero(retrieval_context_svd[layer])
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
                     retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # wxhxn to nxhxw
                     for model_idx, model in enumerate(models):
                         retrieval_models[model][layer] = retrieved_layer[model_idx]
-                        # analysis
-                        print(layer, model)
-                        # mat_diff(retrieval_models[model][layer].cpu(), state_dicts[model][layer])
-                        print(torch.norm(retrieval_models[model][layer].cpu() - state_dicts[model][layer].cpu()))
                 elif self.config.mode == "full_matrix_svd":
                     nonzero_param_count += torch.count_nonzero(retrieval_context_svd[layer])
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
@@ -643,13 +615,12 @@ class SuperposedAlgorithmBase(
         # metadata
         if self.config.debug >= 2:
             if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix"]:
-                # flatten the state_dict
                 target_layers = list(target_layers_old[models[0]].keys())
-                target_layers_old_flattened = torch.cat([target_layers_old[model][layer].flatten() for model in models for layer in target_layers])
-                metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(target_layers_old_flattened)
+                target_layers_old_flattened = [torch.cat([target_layers_old[model][layer].flatten() for layer in target_layers]) for model in models]
+                metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(target_layers_old_flattened).tolist()
                 for retrieval_model in test_models:
-                    target_layers_new_flattened = torch.cat([target_layers_new[retrieval_model][model][layer].flatten() for model in models for layer in target_layers])
-                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(target_layers_new_flattened)
+                    target_layers_new_flattened = [torch.cat([target_layers_new[retrieval_model][model][layer].flatten() for layer in target_layers]) for model in models]
+                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(target_layers_new_flattened).tolist()
         if self.config.debug >= 0:
             metadata['nonzero_param_count'] = nonzero_param_count.item()
 
@@ -681,7 +652,7 @@ class SuperposedTaskArithmeticAlgorithm(
             task_vectors[model_name] = task_vector
 
         with self.profile("compress and retrieve"):
-            retrieved_task_vectors, metadata = self._compress_and_retrieve(deepcopy(task_vectors))
+            retrieved_task_vectors, metadata = self._compress_and_retrieve(deepcopy(task_vectors), mode="superposed_task_arithmetic")
         with self.profile("retrieve models"):
             for model_name in modelpool.model_names:
                 retrieved_task_vector = state_dict_mul(retrieved_task_vectors[model_name], self.config.scaling_factor)
@@ -694,7 +665,7 @@ class SuperposedTaskArithmeticAlgorithm(
                 if self.config.debug >= 1:
                     metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name])
                     metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, model.state_dict(keep_vars=True))
-                    metadata['svd_subspace_similarities'] = self._compute_svd_subspace_similarities(
+                    metadata['svd_subspace_similarities'][model_name] = self._compute_svd_subspace_similarities(
                         model.state_dict(keep_vars=True), retrieved_state_dict
                     )          
 
@@ -702,6 +673,7 @@ class SuperposedTaskArithmeticAlgorithm(
             if self.config.debug >= 0:
                 metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
                 metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
+                metadata['nonzero_param_count'] += metadata['active_param_count_pretrained_model']
         self.print_profile_summary()
         return {"models": models, "metadata": metadata}
 
@@ -725,16 +697,22 @@ class SuperposedModelSoupAlgorithm(
             state_dicts['absorber'] = absorber_state_dict
 
         with self.profile("compress and retrieve"):
-            retrieved_state_dicts, metadata = self._compress_and_retrieve(deepcopy(state_dicts))
+            retrieved_state_dicts, metadata = self._compress_and_retrieve(deepcopy(state_dicts), mode="superposed_model_soup")
         with self.profile("retrieve models"):
             for model_idx, model_name in enumerate(modelpool.model_names):
-                retrieved_state_dict = retrieved_state_dicts[model_name]
+                if self.config.ms_mode == "average":
+                    coefficient = 1 / len(modelpool.model_names)
+                    retrieved_state_dict = state_dict_mul(retrieved_state_dicts[model_name], coefficient)
+                elif self.config.ms_mode == "original":
+                    retrieved_state_dict = retrieved_state_dicts[model_name]
+                else:
+                    raise ValueError(f"Unsupported ms_mode: {self.config.ms_mode}")
                 retrieved_model = modelpool.load_model(model_name)  # TODO: avoid repeated loading
                 retrieved_model.load_state_dict(retrieved_state_dict)
                 models[model_name] = retrieved_model
                 if self.config.debug >= 1:
                     metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, state_dicts[model_name])
-                    metadata['svd_subspace_similarities'] = self._compute_svd_subspace_similarities(
+                    metadata['svd_subspace_similarities'][model_name] = self._compute_svd_subspace_similarities(
                         state_dicts[model_name], retrieved_state_dict
                     )          
         with self.profile("metadata"):

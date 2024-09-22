@@ -7,5 +7,6 @@ joint_matrix_mode: flatten_hstack
 rank: 1 # for columnwise svd
 random_components: False
 shift_layers: 0
-absorber: average
+absorber: None
 debug: 0
+ms_mode: average

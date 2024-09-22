@@ -9,7 +9,7 @@ export HF_HOME=/scratch/hz477/hf
 # diff_across_layers=False
 # # target_layer="[mlp_w,attn_w]"
 # target_layer="[mlp_w]"
-# shift_layers=1
+# shift_layers=0
 # debug=2
 
 # # for random_seed in 42 43 44 45 46
@@ -121,7 +121,48 @@ export HF_HOME=/scratch/hz477/hf
 
 
 
+
+
+
+
+
+
 # Superposed Model Soup
+
+
+export CUDA_VISIBLE_DEVICES=0
+# mode=random_binary_diagonal_matrix
+# mode=random_rotation_matrix
+mode=identity_matrix
+# diff_across_layers=True
+diff_across_layers=False
+# target_layer="[mlp_w,attn_w]"
+target_layer="[mlp_w]"
+shift_layers=0
+debug=2
+absorber=None
+ms_mode=average
+
+# for random_seed in 42 43 44 45 46
+# for random_seed in 43 44 45 46
+for random_seed in 42
+do
+    fusion_bench \
+        method=superposed_model_soup \
+            method.ms_mode=$ms_mode \
+            method.absorber=$absorber \
+            method.mode=$mode \
+            method.target_layer=$target_layer \
+            method.random_seed=$random_seed \
+            method.different_across_layers=$diff_across_layers \
+            method.shift_layers=$shift_layers \
+            method.debug=$debug \
+        modelpool=flan-t5-base_glue \
+        taskpool=flan-t5_glue_text_generation \
+        save_report=outputs/fusionbench/flan-t5_exp_superposed_model_soup_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${diff_across_layers}_${ms_mode}_${absorber}_${random_seed}_${shift_layers}.json
+done
+
+
 
 # export CUDA_VISIBLE_DEVICES=0
 # mode=full_matrix_svd
@@ -152,32 +193,32 @@ export HF_HOME=/scratch/hz477/hf
 #     save_report=outputs/fusionbench/flan-t5_exp_superposed_model_soup_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${rank}_${joint_matrix_mode}.json
 
 
-export CUDA_VISIBLE_DEVICES=0
+# export CUDA_VISIBLE_DEVICES=0
 # mode=random_binary_diagonal_matrix
-mode=random_rotation_matrix
-diff_across_layers=True
-# diff_across_layers=False
-# target_layer="[mlp_w,attn_w]"
-target_layer="[mlp_w]"
-shift_layers=0
-debug=2
+# # mode=random_rotation_matrix
+# diff_across_layers=True
+# # diff_across_layers=False
+# # target_layer="[mlp_w,attn_w]"
+# target_layer="[mlp_w]"
+# shift_layers=2
+# debug=2
 
-# for random_seed in 42 43 44 45 46
-# for random_seed in 43 44 45 46
-for random_seed in 42
-do
-    fusion_bench \
-        method=superposed_model_soup \
-            method.mode=$mode \
-            method.target_layer=$target_layer \
-            method.random_seed=$random_seed \
-            method.different_across_layers=$diff_across_layers \
-            method.shift_layers=$shift_layers \
-            method.debug=$debug \
-        modelpool=flan-t5-base_glue \
-        taskpool=flan-t5_glue_text_generation \
-        save_report=outputs/fusionbench/flan-t5_exp_superposed_model_soup_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${diff_across_layers}_${random_seed}_${shift_layers}.json
-done
+# # for random_seed in 42 43 44 45 46
+# # for random_seed in 43 44 45 46
+# for random_seed in 42
+# do
+#     fusion_bench \
+#         method=superposed_model_soup \
+#             method.mode=$mode \
+#             method.target_layer=$target_layer \
+#             method.random_seed=$random_seed \
+#             method.different_across_layers=$diff_across_layers \
+#             method.shift_layers=$shift_layers \
+#             method.debug=$debug \
+#         modelpool=flan-t5-base_glue \
+#         taskpool=flan-t5_glue_text_generation \
+#         save_report=outputs/fusionbench/flan-t5_exp_superposed_model_soup_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${diff_across_layers}_${random_seed}_${shift_layers}.json
+# done
 
 
 
