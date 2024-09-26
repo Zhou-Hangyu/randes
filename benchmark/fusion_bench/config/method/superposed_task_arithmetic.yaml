@@ -9,3 +9,5 @@ rank: 1 # for columnwise svd
 random_components: False
 shift_layers: 0
 debug: 0
+verbose: 0
+dropout_rate: 1

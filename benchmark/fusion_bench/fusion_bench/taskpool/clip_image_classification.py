@@ -147,7 +147,7 @@ class CLIPImageClassificationTaskPool(TaskPool):
 
         return task
 
-    def evaluate(self, model: CLIPVisionModel | dict):
+    def evaluate(self, model: CLIPVisionModel | dict, metadata_only=False):
         """
         Evaluate the model on the image classification task.
         """
@@ -182,6 +182,8 @@ class CLIPImageClassificationTaskPool(TaskPool):
             report = {}
             report["result"] = {task_name: {} for task_name in models}
             report["metadata"] = metadata
+            if metadata_only:
+                return report
             for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
                 task = self.load_task(task_name)    
                 self.clip_model.vision_model = models[task_name]

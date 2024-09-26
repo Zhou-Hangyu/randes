@@ -10,3 +10,5 @@ shift_layers: 0
 absorber: None
 debug: 0
 ms_mode: average
+verbose: 0
+dropout_rate: 1 # take the target layer per n target layers

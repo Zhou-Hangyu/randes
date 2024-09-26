@@ -174,7 +174,7 @@ class GPT2TextClassificationTaskPool(TaskPool):
         return task
     
     # reimplementation for multi-model compression model
-    def evaluate(self, model: GPT2Model | dict):
+    def evaluate(self, model: GPT2Model | dict, metadata_only=False):
         """ Borrowed from TaskPool
         """
         if isinstance(model, GPT2Model):
@@ -197,6 +197,8 @@ class GPT2TextClassificationTaskPool(TaskPool):
             report = {}
             report['result'] = {task_name: {} for task_name in models}
             report['metadata'] = metadata
+            if metadata_only:
+                return report
             for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
                 task = self.load_task(task_name)
                 model_for_task = models[task_name]

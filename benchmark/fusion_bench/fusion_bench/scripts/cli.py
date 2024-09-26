@@ -109,7 +109,8 @@ class LightningProgram(LightningFabricMixin):
             print("No save path specified for the merged model. Skipping saving.")
 
     def evaluate_merged_model(
-        self, taskpool, merged_model: Union[nn.Module, Dict, Iterable]
+        self, taskpool, merged_model: Union[nn.Module, Dict, Iterable],
+        metadata_only: bool = False
     ):
         """
         Evaluates the merged model using the provided task pool.
@@ -141,7 +142,7 @@ class LightningProgram(LightningFabricMixin):
                 report: dict = taskpool.evaluate(model)
                 report.update(merged_model)
             else:
-                report = taskpool.evaluate(merged_model)  # handle multi-model compression within taskpools
+                report = taskpool.evaluate(merged_model, metadata_only)  # handle multi-model compression within taskpools
             return report
         elif isinstance(merged_model, Iterable):
             return [
@@ -153,6 +154,15 @@ class LightningProgram(LightningFabricMixin):
 
     def run_model_fusion(self):
         cfg = self.config
+
+        # changed for multi-model compression
+        if os.path.exists(cfg.save_report):
+            with open(cfg.save_report, "r") as f:
+                report = json.load(f)
+            # FIXME: temporary fix for checking if debug>=2 has been run on this config or not
+            if "metadata" in report and 'pairwise_cosine_similarity_matrix_before' in report['metadata']:
+                print(f"Report already exists at {cfg.save_report}. Skipping evaluation.")
+                return
 
         self.modelpool = modelpool = self._load_and_setup(
             load_modelpool_from_config, cfg.modelpool
@@ -168,7 +178,17 @@ class LightningProgram(LightningFabricMixin):
                 load_taskpool_from_config, cfg.taskpool
             )
             modelpool.setup_taskpool(taskpool)
-            report = self.evaluate_merged_model(taskpool, merged_model)
+            # changed for multi-model compression
+            if os.path.exists(cfg.save_report):
+                with open(cfg.save_report, "r") as f:
+                    report = json.load(f)
+                if "metadata" not in report or 'pairwise_cosine_similarity_matrix_before' not in report['metadata']: 
+                    print(f"Report already exists at {cfg.save_report} with missing metadata. Skipping evaluation, only collect the metadata.")
+                    new_report = self.evaluate_merged_model(taskpool, merged_model, metadata_only=True)
+                    report["metadata"] = new_report["metadata"]
+            else:
+                report = self.evaluate_merged_model(taskpool, merged_model, metadata_only=False)
+            
             print(report['result'])
             if cfg.get("save_report", False):
                 # save report (Dict) to a file
@@ -185,6 +205,13 @@ class LightningProgram(LightningFabricMixin):
     version_base=None,
 )
 def main(cfg: DictConfig) -> None:
+    # # FIXME: temporary fix for the issue with the `save_report` key
+    # if cfg.get("save_report", False):
+    #     # skip evaluation if the report already exists
+    #     if os.path.exists(cfg.save_report):
+    #         print(f"Report already exists at {cfg.save_report}. Skipping evaluation.")
+    #         return
+
     if cfg.print_config:
         print_config_tree(
             cfg,

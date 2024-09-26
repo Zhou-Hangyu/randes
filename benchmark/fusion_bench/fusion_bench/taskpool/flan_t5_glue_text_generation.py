@@ -172,7 +172,7 @@ class FlanT5GLUETextGenerationTaskPool(TaskPool):
 
 
     # reimplementation for multi-model compression model
-    def evaluate(self, model: T5ForConditionalGeneration | dict):
+    def evaluate(self, model: T5ForConditionalGeneration | dict, metadata_only=False):
         if isinstance(model, T5ForConditionalGeneration):
             report = {}
             training_params, all_params = count_parameters(model)
@@ -191,6 +191,8 @@ class FlanT5GLUETextGenerationTaskPool(TaskPool):
             report = {}
             report['result'] = {task_name: {} for task_name in models}
             report['metadata'] = metadata
+            if metadata_only:
+                return report
             for task_name in tqdm(self.task_names, desc="Evaluating tasks"):
                 # # TODO: temp testing
                 # if task_name == 'qqp':
