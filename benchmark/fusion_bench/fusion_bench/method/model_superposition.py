@@ -57,31 +57,6 @@ def svd_and_partition(A: torch.Tensor, num_chunks: int = 3) -> Tuple[List[torch.
     
     return U_chunks, S_chunks, V_chunks
 
-# def project_onto_subspace(U_chunk: torch.Tensor, S_chunk: torch.Tensor, V_chunk: torch.Tensor, A: torch.Tensor, B: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-#     A_chunk_approx = U_chunk.T @ A @ V_chunk
-#     B_projected = U_chunk.T @ B @ V_chunk
-#     return A_chunk_approx, B_projected
-
-# def measure_similarity(A_chunk: torch.Tensor, B_projected: torch.Tensor) -> Tuple[float, float]:
-#     frobenius_similarity = torch.norm(A_chunk - B_projected, p='fro').item() / A_chunk.numel()
-#     A_flat, B_flat = A_chunk.flatten(), B_projected.flatten()
-#     cos_sim = cosine_similarity(A_flat.unsqueeze(0), B_flat.unsqueeze(0)).item()
-#     return frobenius_similarity, cos_sim
-
-# def compute_svd_subspace_similarity(A: torch.Tensor, B: torch.Tensor, num_chunks: int = 3) -> List[dict]:
-#     U_chunks, S_chunks, V_chunks = svd_and_partition(A, num_chunks)
-#     similarities = []
-#     for i in range(num_chunks):
-#         A_chunk, B_projected = project_onto_subspace(U_chunks[i], S_chunks[i], V_chunks[i], A, B)
-#         frob_sim, cos_sim = measure_similarity(A_chunk, B_projected)
-#         similarities.append({
-#             "subspace": i + 1,
-#             "frobenius_similarity": frob_sim,
-#             "cosine_similarity": cos_sim
-#         })
-#     return similarities
-
-
 
 def compute_svd_subspace_similarity(ref: torch.Tensor, retrieval: torch.Tensor, num_chunks: int = 3) -> List[dict]:
     if torch.cuda.is_available():
@@ -425,24 +400,36 @@ class SuperposedAlgorithmBase(
         # Shift the layers
         # TODO: make this more robust to other models.
         if self.config.shift_layers != 0:
-            if self.config.shift_layers == -1: # random shuffling
+            # random shuffling. Do not shuffle layers with no number in their name.
+            # because they are likely to be special layers like text embeddings.
+            if self.config.shift_layers == -1: 
                 layer_mappings = {model: {} for model in models}
                 temp_state_dicts = deepcopy(state_dicts)
 
-                layer_numbers = {}
-                layer_number_idx = None
+                # get layer number index, assume the first number in the layer name is the layer number
+                found_digit = False
                 for layer_idx, layer in enumerate(layers):
                     if target_layer_flags[layer_idx]:
                         layer_parts = layer.split('.')
                         for i, part in enumerate(layer_parts):
                             if part.isdigit():
-                                layer_numbers[layer] = int(part)
                                 layer_number_idx = i
-                                break  # Only consider the first number for each layer
-                if layer_numbers:
-                    max_layer_number = max(layer_numbers.values())
-                else:
-                    max_layer_number = 0
+                                break
+                        if found_digit:
+                            break
+                    
+                # get groups of target layers with same name except the layer number
+                target_layer_groups = {}
+                for layer_idx, layer in enumerate(layers):
+                    if target_layer_flags[layer_idx]:
+                        layer_parts = layer.split('.')
+                        if layer_number_idx >= len(layer_parts) or not layer_parts[layer_number_idx].isdigit():
+                            continue # skip layers without number
+                        base_name = '.'.join(layer_parts[:layer_number_idx] + layer_parts[layer_number_idx+1:])
+                        layer_number = int(layer_parts[layer_number_idx])
+                        if base_name not in target_layer_groups:
+                            target_layer_groups[base_name] = []
+                        target_layer_groups[base_name].append(layer_number)
 
                 # construct random shuffled mapping
                 random_shuffle_mapping = {model: {} for model in models}
@@ -450,18 +437,22 @@ class SuperposedAlgorithmBase(
                     for layer_idx, layer in enumerate(layers):
                         if target_layer_flags[layer_idx]:
                             layer_parts = layer.split('.')
+                            if layer_number_idx >= len(layer_parts) or not layer_parts[layer_number_idx].isdigit():
+                                continue # skip layers without number
                             base_name = '.'.join(layer_parts[:layer_number_idx] + layer_parts[layer_number_idx+1:])
                             if base_name not in random_shuffle_mapping:
                                 rng_state = random.getstate()
                                 random.seed(42 + model_idx)
                                 # Shuffle the layer numbers
-                                shuffled_layer_numbers = list(range(max_layer_number + 1))
+                                shuffled_layer_numbers = target_layer_groups[base_name].copy()
                                 random.shuffle(shuffled_layer_numbers)
-                                random_shuffle_mapping[model][base_name] = {orig: str(shuffled) for orig, shuffled in zip(range(max_layer_number + 1), shuffled_layer_numbers)}
+                                random_shuffle_mapping[model][base_name] = {orig: str(shuffled) for orig, shuffled in zip(target_layer_groups[base_name], shuffled_layer_numbers)}
                                 random.setstate(rng_state)
                     for layer_idx, layer in enumerate(layers):
                         if target_layer_flags[layer_idx]:
                             layer_parts = layer.split('.')
+                            if layer_number_idx >= len(layer_parts) or not layer_parts[layer_number_idx].isdigit():
+                                continue # skip layers without number
                             layer_number = int(layer_parts[layer_number_idx])
                             new_layer_number = random_shuffle_mapping[model]['.'.join(layer_parts[:layer_number_idx] + layer_parts[layer_number_idx+1:])][layer_number]
                             new_layer_name = '.'.join(layer_parts[:layer_number_idx] + [new_layer_number] + layer_parts[layer_number_idx+1:])
@@ -504,32 +495,6 @@ class SuperposedAlgorithmBase(
                         temp_state_dicts[model][new_layer] = state_dicts[model][layer]
                 state_dicts = temp_state_dicts
 
-        
-        # if self.config.shift_layers != 0:
-        #     max_layer_number = max([int(part) for i, layer in enumerate(layers) if target_layer_flags[i] for part in layer.split('.') if part.isdigit()])
-        #     temp_state_dicts = deepcopy(state_dicts)
-        #     # Wrap around and shift each model by a different amount
-        #     for model_idx, model in enumerate(models):
-        #         for layer_idx, layer in enumerate(layers):
-        #             target_flag = target_layer_flags[layer_idx]
-        #             if not target_flag:
-        #                 continue
-        #             # Extract the numeric part of the layer using split and isdigit
-        #             layer_parts = layer.split('.')
-        #             layer_number = None
-        #             for part in layer_parts:
-        #                 if part.isdigit():
-        #                     layer_number = int(part)
-        #                     break
-        #             # layer_number = next((int(part) for part in layer_parts if part.isdigit()), None)
-        #             if layer_number is None:
-        #                 continue
-        #             new_layer_number = (layer_number + model_idx * self.config.shift_layers) % (max_layer_number + 1)
-        #             new_layer_parts = [str(new_layer_number) if part.isdigit() and int(part) == layer_number else part for part in layer_parts]
-        #             new_layer = '.'.join(new_layer_parts)
-        #             temp_state_dicts[model][new_layer] = state_dicts[model][layer]
-        #     state_dicts = temp_state_dicts
-
         # for analysis purposes
         if self.config.debug >= 2:
             test_models = models[:1]
@@ -567,7 +532,6 @@ class SuperposedAlgorithmBase(
                         np.random.seed(int(seed))
                         context = np.random.binomial(p=.5, n=1, size=(1, shape[-1])).astype(np.float32) * 2 - 1
                         context = torch.from_numpy(context)
-                        # print(f"layer: {layer} | {shape}, context shape: {context.shape}")
                         np.random.set_state(numpy_state)
                         compression_context[model][layer] = context # for analysis purposes
                         retrieval_context[model][layer] = context
@@ -684,24 +648,6 @@ class SuperposedAlgorithmBase(
         nonzero_param_count_context = 0
 
 
-
-
-
-
-
-        # FIXME
-        total_param_count = 87456000
-
-
-
-
-
-
-
-
-
-
-
         for layer_idx, layer in enumerate(layers):
             shape = state_dicts[models[0]][layer].shape
             target_flag = target_layer_flags[layer_idx]
@@ -719,14 +665,11 @@ class SuperposedAlgorithmBase(
                     pass
                 else:
                     nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
-                    # print(f"Nonzero count for {layer}: {torch.count_nonzero(compressed_layers[layer]) / total_param_count}")
                 if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "identity_matrix", "manual_absorption", "optimal_absorption"]:
                     for model in models:
                         if self.config.mode not in ['identity_matrix']:
                             nonzero_count = torch.count_nonzero(retrieval_context[model][layer])
-
                             nonzero_param_count += nonzero_count
-                            # print(f"Nonzero count for {layer} in {model}: {nonzero_count / total_param_count}")
                             nonzero_param_count_context += nonzero_count
                         if retrieval_context[model][layer].shape[0] == 1:
                             retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
@@ -762,26 +705,6 @@ class SuperposedAlgorithmBase(
                         retrieval_models[model][layer] = retrieved_layer[model_idx]
                 else:
                     raise ValueError(f"Unsupported mode: {self.config.mode}")
-            
-        # # shift the layers back
-        # if self.config.shift_layers != 0:
-        #     temp_retrieval_models = deepcopy(retrieval_models)
-        #     for model_idx, model in enumerate(models):
-        #         for layer_idx, layer in enumerate(layers):
-        #             target_flag = target_layer_flags[layer_idx]
-        #             if not target_flag:
-        #                 continue
-        #             layer_parts = layer.split('.')
-        #             layer_number = next((int(part) for part in layer_parts if part.isdigit()), None)
-        #             if layer_number is None:
-        #                 continue
-        #             new_layer_number = (layer_number - model_idx * self.config.shift_layers) % (max_layer_number + 1)
-        #             new_layer_parts = [str(new_layer_number) if part.isdigit() and int(part) == layer_number else part for part in layer_parts]
-        #             new_layer = '.'.join(new_layer_parts)
-        #             temp_retrieval_models[model][new_layer] = retrieval_models[model][layer]
-        #     retrieval_models = temp_retrieval_models
-
-
 
         # Shift the layers back
         if self.config.shift_layers != 0:

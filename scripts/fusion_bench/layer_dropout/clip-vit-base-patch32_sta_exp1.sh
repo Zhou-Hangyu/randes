@@ -16,11 +16,9 @@ do
                 for diff_across_layers in False
                 # for diff_across_layers in True
                 do
-                    # for target_layer in "[mlp_w]" "[mlp_w,attn_w]"
-                    for target_layer in "[mlp_w,attn_w]"
+                    for target_layer in "[all]"
                     do
                         for shift_layers in -1
-                        # for shift_layers in 0 1 2
                         do
                             fusion_bench \
                                 method=superposed_task_arithmetic \
@@ -31,9 +29,11 @@ do
                                     method.different_across_layers=$diff_across_layers \
                                     method.shift_layers=$shift_layers \
                                     method.debug=$debug \
+                                    method.dropout_rate=$dropout_rate \
+                                    method.verbose=0 \
                                 modelpool=clip-vit-base-patch32_TA8 \
                                 taskpool=clip-vit-classification_TA8 \
-                                save_report=outputs/fusionbench/clip-vit-base-patch32_exp_superposed_task_arithmetic_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${diff_across_layers}_${scaling_factor}_${random_seed}_${shift_layers}.json
+                                save_report=outputs/fusionbench/clip-vit-base-patch32_exp_superposed_task_arithmetic_${mode}_$(echo $target_layer | tr -d '[]' | tr ',' '_')_${diff_across_layers}_${scaling_factor}_${dropout_rate}_${random_seed}_${shift_layers}.json
                         done
                     done
                 done
