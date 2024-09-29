@@ -24,6 +24,7 @@ from fusion_bench.utils.parameters import count_parameters
 import torch
 from typing import List, Tuple
 import random
+from scipy.stats import ortho_group
 Module = TypeVar("Module")
 
 log = logging.getLogger(__name__)
@@ -159,35 +160,6 @@ def compare_models(state_dict1, state_dict2, target_layers=None):
 
     return results
 
-
-
-
-def sample_haar_orthogonal_matrix(n, device=None, seed=None):
-    """
-    Samples a random orthogonal matrix from the Haar distribution
-    over the orthogonal group O(n) using QR decomposition.
-
-    Parameters:
-    - n: dimensionality of the orthogonal matrix (n x n)
-    - device: PyTorch device (CPU or CUDA) to perform computations on (optional)
-    - seed: Optional seed for controlling randomness locally within the function (optional)
-
-    Returns:
-    - A random orthogonal matrix of size (n x n) sampled from the Haar distribution
-    """    
-    if seed is not None:
-        rng_state = torch.get_rng_state()
-        torch.manual_seed(seed)
-    if device is None:
-        device = torch.device("cpu")
-    random_matrix = torch.randn((n, n), device=device)
-    q, r = torch.linalg.qr(random_matrix)
-    d = torch.diag(r)
-    ph = torch.sign(d)
-    q = q * ph
-    if seed is not None:
-        torch.set_rng_state(rng_state)
-    return q.cpu()
 
 class SuperposedAlgorithmBase(
     ModelFusionAlgorithm,
@@ -564,7 +536,7 @@ class SuperposedAlgorithmBase(
                             seed = self.config.random_seed + model_idx + hash(layer) % 1e6
                         else:
                             seed = self.config.random_seed + model_idx
-                        context = sample_haar_orthogonal_matrix(shape[-1], device='cuda:0', seed=seed)
+                        context = torch.from_numpy(ortho_group.rvs(shape[-1], random_state=seed).astype('float32'))
                         compression_context[model][layer] = context # for analysis purposes
                         retrieval_context[model][layer] = context.t()
                         if compressed_layer is None:
@@ -575,6 +547,46 @@ class SuperposedAlgorithmBase(
                         for retrieval_model in test_models:
                             for model in models:
                                 target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
+                elif self.config.mode == "random_dense_matrix":
+                    for model_idx, model in enumerate(models):
+                        if self.config.different_across_layers:
+                            seed = self.config.random_seed + model_idx + hash(layer) % 1e6
+                        else:
+                            seed = self.config.random_seed + model_idx
+                        numpy_state = np.random.get_state()
+                        np.random.seed(int(seed))
+                        context = torch.from_numpy(np.random.randn(shape[-1], shape[-1]).astype(np.float32))
+                        np.random.set_state(numpy_state)
+                        compression_context[model][layer] = context # for analysis purposes
+                        retrieval_context[model][layer] = torch.linalg.pinv(context.to('cuda')).to('cpu')
+                        if compressed_layer is None:
+                            compressed_layer = state_dicts[model][layer] @ context
+                        else:
+                            compressed_layer += state_dicts[model][layer] @ context
+                    if self.config.debug >= 2:
+                        for retrieval_model in test_models:
+                            for model in models:
+                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
+                elif self.config.mode == "random_diagonal_matrix":
+                    for model_idx, model in enumerate(models):
+                        if self.config.different_across_layers:
+                            seed = self.config.random_seed + model_idx + hash(layer) % 1e6
+                        else:
+                            seed = self.config.random_seed + model_idx
+                        numpy_state = np.random.get_state()
+                        np.random.seed(int(seed))
+                        context = torch.from_numpy(np.random.randn(1, shape[-1]).astype(np.float32))
+                        np.random.set_state(numpy_state)
+                        compression_context[model][layer] = context # for analysis purposes
+                        retrieval_context[model][layer] = 1 / context
+                        if compressed_layer is None:
+                            compressed_layer = state_dicts[model][layer] * context
+                        else:
+                            compressed_layer += state_dicts[model][layer] * context
+                    if self.config.debug >= 2:
+                        for retrieval_model in test_models:
+                            for model in models:
+                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] * compression_context[model][layer] * retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "identity_matrix":
                     for model_idx, model in enumerate(models):
                         context = torch.eye(shape[-1])
@@ -685,7 +697,7 @@ class SuperposedAlgorithmBase(
                     total_bytes_retrieved += param_count * compressed_layers[layer].element_size()
                     nonzero_param_count += torch.numel(compressed_layers[layer])
 
-                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "identity_matrix", "manual_absorption", "optimal_absorption"]:
+                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "random_dense_matrix", "random_diagonal_matrix", "identity_matrix", "manual_absorption", "optimal_absorption"]:
                     for model in models:
                         if self.config.mode not in ['identity_matrix']:
                             nonzero_count = torch.numel(retrieval_context[model][layer])
@@ -772,7 +784,7 @@ class SuperposedAlgorithmBase(
 
         # metadata
         if self.config.debug >= 2:
-            if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "identity_matrix"]:
+            if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "random_dense_matrix", "random_diagonal_matrix", "identity_matrix"]:
                 target_layers = list(target_layers_old[models[0]].keys())
                 target_layers_old_flattened = [torch.cat([target_layers_old[model][layer].flatten() for layer in target_layers]) for model in models]
                 metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(target_layers_old_flattened).tolist()
