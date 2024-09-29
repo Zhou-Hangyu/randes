@@ -380,7 +380,7 @@ class SuperposedAlgorithmBase(
         target_layers = [layer for layer, flag in zip(layers, target_layer_flags) if flag]
 
         metadata = {
-            'nonzero_param_count': 0,
+            'nonzero_parameter_count': 0,
             'nonzero_param_count_context': 0,
             'task_vector_retrieval_similarity': {},
             'superposed_model_retrieval_similarity': {},
@@ -388,7 +388,10 @@ class SuperposedAlgorithmBase(
             'target_layers': target_layers,
             'task_vector_svd_subspace_similarities': {},
             'superposed_model_svd_subspace_similarities': {},
-            'model_svd_subspace_similarities': {}
+            'model_svd_subspace_similarities': {},
+            'total_param_count_original': 0,
+            'total_gb_original': 0,
+            'total_gb_retrieved': 0,
         }
 
         if 'absorber' in models:
@@ -396,6 +399,18 @@ class SuperposedAlgorithmBase(
             absorber = state_dicts['absorber']
         else:
             absorber = None
+
+        count = 0
+        bytes = 0
+        for layer in layers:
+            param_count = torch.numel(state_dicts[models[0]][layer])
+            bytes += param_count * state_dicts[models[0]][layer].element_size()
+            count += param_count
+        gbs = bytes / 1e9
+        print(f"Total parameters: {count}")
+        print(f"Total gigabytes: {gbs}")
+        metadata['total_param_count_original'] = count
+        metadata['total_gb_original'] = gbs
 
         # Shift the layers
         # TODO: make this more robust to other models.
@@ -646,7 +661,7 @@ class SuperposedAlgorithmBase(
         # retrieve: for purpose of benchmarking, retrieve all models at once. In practice, retrieval should be done per model.
         nonzero_param_count = 0
         nonzero_param_count_context = 0
-
+        total_bytes_retrieved = 0
 
         for layer_idx, layer in enumerate(layers):
             shape = state_dicts[models[0]][layer].shape
@@ -655,7 +670,9 @@ class SuperposedAlgorithmBase(
                 if mode == "superposed_model_soup":
                     # we don't count non-target layers for superposed task arithmetic
                     # because they can be absorbed into the pretrained weights
-                    nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
+                    param_count = torch.numel(compressed_layers[layer])
+                    total_bytes_retrieved += param_count * compressed_layers[layer].element_size()
+                    nonzero_param_count += param_count
                 for model in models:
                     retrieval_models[model][layer] = compressed_layers[layer]
             else:
@@ -664,11 +681,18 @@ class SuperposedAlgorithmBase(
                     # because they can be absorbed into the pretrained weights
                     pass
                 else:
-                    nonzero_param_count += torch.count_nonzero(compressed_layers[layer])
+                    param_count = torch.numel(compressed_layers[layer])
+                    total_bytes_retrieved += param_count * compressed_layers[layer].element_size()
+                    nonzero_param_count += torch.numel(compressed_layers[layer])
+
                 if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "identity_matrix", "manual_absorption", "optimal_absorption"]:
                     for model in models:
                         if self.config.mode not in ['identity_matrix']:
-                            nonzero_count = torch.count_nonzero(retrieval_context[model][layer])
+                            nonzero_count = torch.numel(retrieval_context[model][layer])
+                            if self.config.mode == "random_binary_diagonal_matrix":
+                                total_bytes_retrieved += nonzero_count * 1 # 1 byte per element for binary
+                            else:
+                                total_bytes_retrieved += nonzero_count * retrieval_context[model][layer].element_size()
                             nonzero_param_count += nonzero_count
                             nonzero_param_count_context += nonzero_count
                         if retrieval_context[model][layer].shape[0] == 1:
@@ -676,7 +700,8 @@ class SuperposedAlgorithmBase(
                         else:
                             retrieval_models[model][layer] = compressed_layers[layer] @ retrieval_context[model][layer]
                 elif self.config.mode == "columnwise_svd":
-                    nonzero_count = torch.count_nonzero(retrieval_context[model][layer])
+                    nonzero_count = torch.numel(retrieval_context[model][layer])
+                    total_bytes_retrieved += nonzero_count * retrieval_context[model][layer].element_size()
                     nonzero_param_count += nonzero_count
                     nonzero_param_count_context += nonzero_count
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
@@ -684,7 +709,8 @@ class SuperposedAlgorithmBase(
                     for model_idx, model in enumerate(models):
                         retrieval_models[model][layer] = retrieved_layer[model_idx]
                 elif self.config.mode == "full_matrix_svd":
-                    nonzero_count = torch.count_nonzero(retrieval_context[model][layer])
+                    nonzero_count = torch.numel(retrieval_context[model][layer])
+                    total_bytes_retrieved += nonzero_count * retrieval_context[model][layer].element_size()
                     nonzero_param_count += nonzero_count
                     nonzero_param_count_context += nonzero_count
                     retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
@@ -754,8 +780,10 @@ class SuperposedAlgorithmBase(
                     target_layers_new_flattened = [torch.cat([target_layers_new[retrieval_model][model][layer].flatten() for layer in target_layers]) for model in models]
                     metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(target_layers_new_flattened).tolist()
         if self.config.debug >= 0:
-            metadata['nonzero_param_count'] = nonzero_param_count.item() if isinstance(nonzero_param_count, torch.Tensor) else nonzero_param_count
+            metadata['nonzero_parameter_count'] = nonzero_param_count.item() if isinstance(nonzero_param_count, torch.Tensor) else nonzero_param_count
             metadata['nonzero_param_count_context'] = nonzero_param_count_context.item() if isinstance(nonzero_param_count_context, torch.Tensor) else nonzero_param_count_context
+            gbs = total_bytes_retrieved / 1e9
+            metadata['total_gb_retrieved'] = gbs
 
 
         return retrieval_models, metadata
@@ -824,7 +852,10 @@ class SuperposedTaskArithmeticAlgorithm(
             if self.config.debug >= 0:
                 metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
                 metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
-                metadata['nonzero_param_count'] += metadata['active_param_count_pretrained_model']
+                metadata['nonzero_parameter_count'] += metadata['active_param_count_pretrained_model']
+                metadata['total_gb_retrieved'] += metadata['total_gb_original']
+                print(f"Total storage (Gbs) for retrieval and original: {metadata['total_gb_retrieved']} | {metadata['total_gb_original']}")
+
         self.print_profile_summary()
         return {"models": models, "metadata": metadata}
 
@@ -859,6 +890,10 @@ class SuperposedModelSoupAlgorithm(
                 else:
                     raise ValueError(f"Unsupported ms_mode: {self.config.ms_mode}")
                 retrieved_model = modelpool.load_model(model_name)  # TODO: avoid repeated loading
+                # FIXME: for 'all' mode
+                for k, v in retrieved_state_dict.items():
+                    if v.shape[0] == 1:
+                        retrieved_state_dict[k] = v.squeeze(0)
                 retrieved_model.load_state_dict(retrieved_state_dict)
                 models[model_name] = retrieved_model
                 if self.config.debug >= 1:
@@ -885,5 +920,6 @@ class SuperposedModelSoupAlgorithm(
             if self.config.debug >= 0:
                 metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
                 metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
+                print(f"Total storage (Gbs) for retrieval and original: {metadata['total_gb_retrieved']} | {metadata['total_gb_original']}")
         self.print_profile_summary()
         return {"models": models, "metadata": metadata}

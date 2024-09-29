@@ -3,7 +3,8 @@ export CUDA_VISIBLE_DEVICES=0
 export PYTHONWARNINGS="ignore"
 debug=2
 
-for random_seed in 42
+# for random_seed in 42
+for random_seed in 43 44
 # for random_seed in 43 44 45 46
 do
     for mode in random_binary_diagonal_matrix
