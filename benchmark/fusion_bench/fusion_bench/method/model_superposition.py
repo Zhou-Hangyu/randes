@@ -394,6 +394,8 @@ class SuperposedAlgorithmBase(
                 temp_state_dicts = deepcopy(state_dicts)
 
                 # get layer number index, assume the first number in the layer name is the layer number
+                # assume all numbered layers have their number at the same index
+                # assume components separated by '.' in the layer name
                 found_digit = False
                 for layer_idx, layer in enumerate(layers):
                     if target_layer_flags[layer_idx]:
@@ -427,21 +429,28 @@ class SuperposedAlgorithmBase(
                             if layer_number_idx >= len(layer_parts) or not layer_parts[layer_number_idx].isdigit():
                                 continue # skip layers without number
                             base_name = '.'.join(layer_parts[:layer_number_idx] + layer_parts[layer_number_idx+1:])
-                            if base_name not in random_shuffle_mapping:
+                            
+                            
+                            
+                            if base_name not in random_shuffle_mapping[model]:
                                 rng_state = random.getstate()
-                                random.seed(42 + model_idx)
-                                # Shuffle the layer numbers
+                                # Shuffle the layer numbers differently for each model
+                                random.seed(self.config.random_seed + model_idx)
                                 shuffled_layer_numbers = target_layer_groups[base_name].copy()
                                 random.shuffle(shuffled_layer_numbers)
                                 random_shuffle_mapping[model][base_name] = {orig: str(shuffled) for orig, shuffled in zip(target_layer_groups[base_name], shuffled_layer_numbers)}
                                 random.setstate(rng_state)
+                    
+                    
+                    
                     for layer_idx, layer in enumerate(layers):
                         if target_layer_flags[layer_idx]:
                             layer_parts = layer.split('.')
                             if layer_number_idx >= len(layer_parts) or not layer_parts[layer_number_idx].isdigit():
                                 continue # skip layers without number
+                            base_name = '.'.join(layer_parts[:layer_number_idx] + layer_parts[layer_number_idx+1:])
                             layer_number = int(layer_parts[layer_number_idx])
-                            new_layer_number = random_shuffle_mapping[model]['.'.join(layer_parts[:layer_number_idx] + layer_parts[layer_number_idx+1:])][layer_number]
+                            new_layer_number = random_shuffle_mapping[model][base_name][layer_number]
                             new_layer_name = '.'.join(layer_parts[:layer_number_idx] + [new_layer_number] + layer_parts[layer_number_idx+1:])
                             temp_state_dicts[model][new_layer_name] = state_dicts[model][layer]
                             layer_mappings[model][new_layer_name] = layer
@@ -600,77 +609,12 @@ class SuperposedAlgorithmBase(
                         for retrieval_model in test_models:
                             for model in models:
                                 target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
-                elif self.config.mode == "columnwise_svd":
-                    matrices = torch.stack([state_dicts[model][layer] for model in models])
-                    matrices = torch.swapaxes(matrices, 0, 2)
-                    As = []
-                    Bs = []
-                    rank = self._get_rank(matrices[0], self.config.rank)
-                    for i in range(shape[-1]):
-                        A, B = self.svd_decomposition(matrices[i], r=rank, random_components=self.config.random_components)
-                        As.append(A)
-                        Bs.append(B)
-                    compressed_layer = torch.stack(As)
-                    retrieval_context_svd[layer] = torch.stack(Bs)
-                elif self.config.mode == "full_matrix_svd":
-                    operation, stack = self.config.joint_matrix_mode.split('_')
-                    if operation == "flatten":
-                        matrices = [state_dicts[model][layer].flatten().unsqueeze(1) for model in models]
-                    elif operation == "nop":
-                        matrices = [state_dicts[model][layer] for model in models]
-                    else:
-                        raise ValueError(f"Unsupported operation: {operation}")
-                    if stack == "hstack":
-                        joint_matrix = torch.hstack(matrices)
-                    elif stack == "vstack":
-                        joint_matrix = torch.vstack(matrices)
-                    else:
-                        raise ValueError(f"Unsupported stack: {stack}")
-                    rank = self._get_rank(joint_matrix, self.config.rank)
-                    if isinstance(rank, tuple): # TODO: temp implementation
-                        A, B = self.svd_decomposition(joint_matrix, r_most=rank[0], r_mid=rank[1])
-                    else:
-                        A, B = self.svd_decomposition(joint_matrix, r=rank, random_components=self.config.random_components)
-                    compressed_layer = A
-                    retrieval_context_svd[layer] = B
-                elif self.config.mode == "manual_absorption": # very similar to task arithmetic
-                    context = torch.ones((1, shape[-1])) * (-1.4)
-                    compressed_layer = absorber[layer] * context
-                    for model_idx, model in enumerate(models):
-                        context = torch.ones((1, shape[-1]))
-                        retrieval_context[model][layer] = context
-                        compressed_layer += state_dicts[model][layer] * (0.3*context)
-                elif self.config.mode == "optimal_absorption":
-                    def _construct_block_matrix_torch(matrices):
-                        n = len(matrices)
-                        shape = matrices[0].shape
-                        block_matrix = torch.zeros((n * shape[0], n * shape[1]), device=matrices[0].device)
-                        for i in range(n):
-                            for j in range(n):
-                                if i != j:
-                                    block_matrix[i*shape[0]:(i+1)*shape[0], j*shape[1]:(j+1)*shape[1]] = matrices[j]
-                        return block_matrix
-                    def _solve_equation_torch(matrices, m0):
-                        n = len(matrices)
-                        shape = matrices[0].shape
-                        block_matrix = _construct_block_matrix_torch(matrices)
-                        rhs = -m0.repeat(n, 1)
-                        solution = torch.linalg.lstsq(block_matrix, rhs).solution
-                        solutions = [solution[i*shape[-1]:(i+1)*shape[-1]] for i in range(n)]
-                        return solutions
-                    A = torch.eye(shape[-1], device='cuda')
-                    matrices = [state_dicts[model][layer].to('cuda') for model in models]
-                    m0 = absorber[layer].to('cuda') @ A
-                    solutions = _solve_equation_torch(matrices, m0)
-                    compressed_layer = sum([matrices[i] @ solutions[i] for i in range(len(models))]) + m0
-                    for i, model in enumerate(models):
-                        retrieval_context[model][layer] = torch.linalg.inv(solutions[i])
                 else:
                     raise ValueError(f"Unsupported mode: {self.config.mode}")
             
             compressed_layers[layer] = compressed_layer
 
-        # retrieve: for purpose of benchmarking, retrieve all models at once. In practice, retrieval should be done per model.
+        # retrieve: for purpose of benchmarking, retrieve all models at once. In practice, retrieval should be done per model request.
         nonzero_param_count = 0
         nonzero_param_count_context = 0
         total_bytes_retrieved = 0
@@ -688,8 +632,8 @@ class SuperposedAlgorithmBase(
                 for model in models:
                     retrieval_models[model][layer] = compressed_layers[layer]
             else:
-                if mode == "superposed_task_arithmetic" and self.config.mode == "identity_matrix":
-                    # we don't count non-target layers for task arithmetic
+                if mode == "superposed_task_arithmetic" and self.config.mode == "identity_matrix" and self.config.shift_layers == 0:
+                    # we don't count target layers for task arithmetic
                     # because they can be absorbed into the pretrained weights
                     pass
                 else:
@@ -697,7 +641,7 @@ class SuperposedAlgorithmBase(
                     total_bytes_retrieved += param_count * compressed_layers[layer].element_size()
                     nonzero_param_count += torch.numel(compressed_layers[layer])
 
-                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "random_dense_matrix", "random_diagonal_matrix", "identity_matrix", "manual_absorption", "optimal_absorption"]:
+                if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "random_dense_matrix", "random_diagonal_matrix", "identity_matrix"]:
                     for model in models:
                         if self.config.mode not in ['identity_matrix']:
                             nonzero_count = torch.numel(retrieval_context[model][layer])
@@ -711,36 +655,6 @@ class SuperposedAlgorithmBase(
                             retrieval_models[model][layer] = compressed_layers[layer] * retrieval_context[model][layer]
                         else:
                             retrieval_models[model][layer] = compressed_layers[layer] @ retrieval_context[model][layer]
-                elif self.config.mode == "columnwise_svd":
-                    nonzero_count = torch.numel(retrieval_context[model][layer])
-                    total_bytes_retrieved += nonzero_count * retrieval_context[model][layer].element_size()
-                    nonzero_param_count += nonzero_count
-                    nonzero_param_count_context += nonzero_count
-                    retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
-                    retrieved_layer = torch.swapaxes(retrieved_layer, 0, 2) # wxhxn to nxhxw
-                    for model_idx, model in enumerate(models):
-                        retrieval_models[model][layer] = retrieved_layer[model_idx]
-                elif self.config.mode == "full_matrix_svd":
-                    nonzero_count = torch.numel(retrieval_context[model][layer])
-                    total_bytes_retrieved += nonzero_count * retrieval_context[model][layer].element_size()
-                    nonzero_param_count += nonzero_count
-                    nonzero_param_count_context += nonzero_count
-                    retrieved_layer = compressed_layers[layer] @ retrieval_context_svd[layer]
-                    operation, stack = self.config.joint_matrix_mode.split('_')
-                    if stack == "hstack":
-                        retrieved_layer = torch.split(retrieved_layer, shape[-1], dim=1)
-                    elif stack == "vstack":
-                        retrieved_layer = torch.split(retrieved_layer, shape[-2], dim=0)
-                    else:
-                        raise ValueError(f"Unsupported stack: {stack}")
-                    if operation == "flatten":
-                        retrieved_layer = [retrieved_layer[i].reshape(shape) for i in range(len(models))]
-                    elif operation == "nop":
-                        retrieved_layer = [retrieved_layer[i] for i in range(len(models))]
-                    else:
-                        raise ValueError(f"Unsupported operation: {operation}")
-                    for model_idx, model in enumerate(models):
-                        retrieval_models[model][layer] = retrieved_layer[model_idx]
                 else:
                     raise ValueError(f"Unsupported mode: {self.config.mode}")
 
@@ -753,7 +667,7 @@ class SuperposedAlgorithmBase(
                     for shuffled_layer, original_layer in layer_mappings[model].items():
                         temp_retrieval_models[model][original_layer] = retrieval_models[model][shuffled_layer]
                 retrieval_models = temp_retrieval_models
-            else:
+            else: # TODO: check the correctness of this mode
                 temp_retrieval_models = deepcopy(retrieval_models)
                 for model_idx, model in enumerate(models):
                     for layer_idx, layer in enumerate(layers):
@@ -788,6 +702,7 @@ class SuperposedAlgorithmBase(
                 target_layers = list(target_layers_old[models[0]].keys())
                 target_layers_old_flattened = [torch.cat([target_layers_old[model][layer].flatten() for layer in target_layers]) for model in models]
                 metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(target_layers_old_flattened).tolist()
+                metadata['target_layer_vector_dim'] = target_layers_old_flattened[0].shape[0]
                 for retrieval_model in test_models:
                     target_layers_new_flattened = [torch.cat([target_layers_new[retrieval_model][model][layer].flatten() for layer in target_layers]) for model in models]
                     metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(target_layers_new_flattened).tolist()

@@ -3,14 +3,17 @@ export CUDA_VISIBLE_DEVICES=0
 export PYTHONWARNINGS="ignore"
 debug=2
 
+# for random_seed in 44
 for random_seed in 42 43 44
 # for random_seed in 43 44 45 46
 do
-    for mode in random_binary_diagonal_matrix
+    # for mode in random_binary_diagonal_matrix
+    for mode in identity_matrix
     do
         for dropout_rate in 1
         do
-            for scaling_factor in 1.2 1.3 1.4
+            for scaling_factor in 0.3 # 0.8 0.9 1.0
+            # for scaling_factor in 1.5 1.6 1.7
             # for scaling_factor in 0.7 0.9 1.1
             do
                 for diff_across_layers in False
@@ -18,7 +21,7 @@ do
                 do
                     for target_layer in "[all]"
                     do
-                        for shift_layers in -1 0
+                        for shift_layers in 0
                         do
                             fusion_bench \
                                 method=superposed_task_arithmetic \
