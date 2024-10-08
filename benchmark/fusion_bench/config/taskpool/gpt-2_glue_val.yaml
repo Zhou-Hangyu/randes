@@ -1,0 +1,38 @@
+type: GPT2TextClassificationTaskPool
+name: gpt2_classification_on_glue_val
+
+dataset_type: GPT2ClassificationGLUETask
+tasks:
+  - name: cola
+    dataset:
+      name: cola
+      split: val
+  - name: mnli
+    dataset:
+      name: mnli
+      split: val
+  - name: mrpc
+    dataset:
+      name: mrpc
+      split: val
+  - name: qnli
+    dataset:
+      name: qnli
+      split: val
+  - name: qqp
+    dataset:
+      name: qqp
+      split: val
+  - name: rte
+    dataset:
+      name: rte
+      split: val
+  - name: sst2
+    dataset:
+      name: sst2
+      split: val
+
+tokenizer: gpt2
+batch_size: 8
+num_workers: 0
+fast_dev_run: ${fast_dev_run}

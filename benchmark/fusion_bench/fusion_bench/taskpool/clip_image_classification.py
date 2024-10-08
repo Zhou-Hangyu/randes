@@ -50,18 +50,58 @@ class CLIPImageClassificationTask(ClassificationTask):
             self.config["dataset"].name
         )
 
+    # @cached_property
+    # def test_dataset(self):
+    #     """
+    #     Load the test dataset for the task.
+    #     This method is cached, so the dataset is loaded only once.
+    #     """
+    #     dataset_config = self.config["dataset"]
+    #     dataset_config = self._taskpool.prepare_dataset_config(dataset_config)
+    #     log.info(f"Loading test dataset: {dataset_config.name}")
+    #     dataset = load_dataset_from_config_cached(dataset_config)
+    #     dataset = CLIPDataset(dataset, self._clip_processor)
+    #     return dataset
+
     @cached_property
     def test_dataset(self):
         """
+        Reimplementation for validation set.
         Load the test dataset for the task.
         This method is cached, so the dataset is loaded only once.
         """
         dataset_config = self.config["dataset"]
-        dataset_config = self._taskpool.prepare_dataset_config(dataset_config)
-        log.info(f"Loading test dataset: {dataset_config.name}")
-        dataset = load_dataset_from_config_cached(dataset_config)
-        dataset = CLIPDataset(dataset, self._clip_processor)
-        return dataset
+        # handle cases of instantiated datasets
+        if 'split' not in dataset_config:
+            split = dataset_config['object']['split']
+        else:
+            split = dataset_config['split']
+        if split == 'test':
+            dataset_config = self._taskpool.prepare_dataset_config(dataset_config)
+            log.info(f"Loading test dataset: {dataset_config.name}")
+            dataset = load_dataset_from_config_cached(dataset_config)
+            dataset = CLIPDataset(dataset, self._clip_processor)
+            return dataset
+        elif split == 'val':
+            train_dataset_config = deepcopy(dataset_config)
+            if 'split' not in train_dataset_config:
+                train_dataset_config['object']['split'] = 'train'
+            else:
+                train_dataset_config['split'] = 'train'
+            train_dataset_config = self._taskpool.prepare_dataset_config(train_dataset_config)
+            log.info(f"Loading validation dataset (build from training set): {train_dataset_config.name}")
+            train_dataset = load_dataset_from_config_cached(train_dataset_config)
+            train_dataset = CLIPDataset(train_dataset, self._clip_processor)
+            total_size = len(train_dataset)
+            val_size = int(total_size * 0.1)  # follow TALL-masks
+            val_size = min(val_size, 5000)  # follow TALL-masks
+            train_size = total_size - val_size
+            lengths = [train_size, val_size]
+            trainset, valset = torch.utils.data.random_split(
+                train_dataset, 
+                lengths,
+                generator=torch.Generator().manual_seed(0))
+            return valset
 
     @property
     def num_classes(self):
@@ -78,7 +118,7 @@ class CLIPImageClassificationTask(ClassificationTask):
         if self._fabric is not None:
             loader = self._fabric.setup_dataloaders(loader)
         return loader
-
+      
     def evaluate(self, clip_model: CLIPModel):
         """
         Evaluate the model on the image classification task.

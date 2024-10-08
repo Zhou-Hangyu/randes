@@ -21,15 +21,15 @@ do
                         for ms_mode in average original
                         do
                             fusion_bench \
-                                method=superposed_model_soup \
-                                    method.ms_mode=$ms_mode \
-                                    method.absorber=$absorber \
+                                    method.scaling_factor=$scaling_factor \
                                     method.mode=$mode \
                                     method.target_layer=$target_layer \
                                     method.random_seed=$random_seed \
                                     method.different_across_layers=$diff_across_layers \
                                     method.shift_layers=$shift_layers \
                                     method.debug=$debug \
+                                    method.dropout_rate=$dropout_rate \
+                                    method.verbose=0 \
                                 modelpool=clip-vit-large-patch14_TA8 \
                                 taskpool=clip-vit-classification_TA8 \
                                     taskpool.clip_model=openai/clip-vit-large-patch14 \
@@ -57,14 +57,15 @@ do
                     do
                         fusion_bench \
                             method=superposed_model_soup \
-                                method.ms_mode=$ms_mode \
-                                method.absorber=$absorber \
+                                method.scaling_factor=$scaling_factor \
                                 method.mode=$mode \
                                 method.target_layer=$target_layer \
                                 method.random_seed=$random_seed \
                                 method.different_across_layers=$diff_across_layers \
                                 method.shift_layers=$shift_layers \
                                 method.debug=$debug \
+                                method.dropout_rate=$dropout_rate \
+                                method.verbose=0 \
                             modelpool=clip-vit-large-patch14_TA8 \
                             taskpool=clip-vit-classification_TA8 \
                                 taskpool.clip_model=openai/clip-vit-large-patch14 \

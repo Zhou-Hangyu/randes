@@ -1,0 +1,4 @@
+type: HF_GPT2ForSequenceClassification
+models:
+  - name: _pretrained_
+    path: gpt2

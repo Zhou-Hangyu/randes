@@ -11,3 +11,5 @@ shift_layers: 0
 debug: 0
 verbose: 0
 dropout_rate: 1
+# path to save/load the model
+model_path: null

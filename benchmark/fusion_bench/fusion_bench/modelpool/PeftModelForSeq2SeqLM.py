@@ -39,13 +39,21 @@ class PeftModelForSeq2SeqLMPool(ModelPool):
                 model = AutoModelForSeq2SeqLM.from_pretrained(model_config["path"])
                 return model
             else:
+                # print('hekko')
                 model = self.load_model("_pretrained_")
                 peft_model = PeftModel.from_pretrained(
                     model,
                     model_config["path"],
                     is_trainable=model_config.get("is_trainable", True),
                 )
+
+                lora_sd = peft.get_peft_model_state_dict(peft_model)
+                # for layer in sd:
+                #     print(f"{layer} | {sd[layer].shape}")
+                # print(model_config.get("merge_and_unload", True))
                 if model_config.get("merge_and_unload", True):
-                    return peft_model.merge_and_unload()
+                    # FIXME: Don't break the API
+                    # return peft_model.merge_and_unload()
+                    return lora_sd
                 else:
                     return peft_model

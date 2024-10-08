@@ -11,8 +11,8 @@ do
         for dropout_rate in 1
         do
             # for scaling_factor in 0.1 0.3 0.5
-            for scaling_factor in 0.7 0.9 1.1
-            # for scaling_factor in 0.2 0.4 0.6
+            # for scaling_factor in 0.7 0.9 1.1
+            for scaling_factor in 0.2 0.4 0.6
             # for scaling_factor in 0.8 1.0 1.2
             do
                 for diff_across_layers in False
@@ -31,6 +31,8 @@ do
                                     method.different_across_layers=$diff_across_layers \
                                     method.shift_layers=$shift_layers \
                                     method.debug=$debug \
+                                    method.dropout_rate=$dropout_rate \
+                                    method.verbose=0 \
                                 modelpool=clip-vit-large-patch14_TA8 \
                                 taskpool=clip-vit-classification_TA8 \
                                     taskpool.clip_model=openai/clip-vit-large-patch14 \
@@ -49,8 +51,8 @@ do
     for mode in identity_matrix
     do
         # for scaling_factor in 0.1 0.3 0.5
-        for scaling_factor in 0.7 0.9 1.1
-        # for scaling_factor in 0.2 0.4 0.6
+        # for scaling_factor in 0.7 0.9 1.1
+        for scaling_factor in 0.2 0.4 0.6
         # for scaling_factor in 0.8 1.0 1.2
         do
             for diff_across_layers in False
@@ -68,6 +70,8 @@ do
                                 method.different_across_layers=$diff_across_layers \
                                 method.shift_layers=$shift_layers \
                                 method.debug=$debug \
+                                method.dropout_rate=$dropout_rate \
+                                method.verbose=0 \
                             modelpool=clip-vit-large-patch14_TA8 \
                             taskpool=clip-vit-classification_TA8 \
                                 taskpool.clip_model=openai/clip-vit-large-patch14 \

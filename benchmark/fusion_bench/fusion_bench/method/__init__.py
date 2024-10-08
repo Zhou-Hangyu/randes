@@ -50,6 +50,7 @@ class AlgorithmFactory:
         # ours
         # "superposed_task_arithmetic": ".superposed_task_arithmetic.SuperposedTaskArithmeticAlgorithm",
         "superposed_task_arithmetic": ".model_superposition.SuperposedTaskArithmeticAlgorithm",
+        "superposed_task_arithmetic_lora": ".model_superposition.SuperposedTaskArithmeticLoRAAlgorithm",
         "superposed_model_soup": ".model_superposition.SuperposedModelSoupAlgorithm",
     }
 

@@ -39,7 +39,10 @@ class GPT2ClassificationTask(BaseTask):
 
     @property
     def num_classes(self):
-        return len(self.test_dataset.unique("label"))
+        if self.config.dataset.split == 'val':
+            return len(self.dataset['train'].unique("label"))
+        else:
+            return len(self.test_dataset.unique("label"))
 
     @functools.cached_property
     def dataset(self):
@@ -49,9 +52,29 @@ class GPT2ClassificationTask(BaseTask):
         )
         return dataset
 
-    @property
+    # @property
+    # def test_dataset(self):
+    #     print(self.config.dataset.split)
+    #     print(self.dataset.keys())
+    #     return self.dataset[self.config.dataset.split]
+    
+
+    @functools.cached_property
     def test_dataset(self):
-        return self.dataset[self.config.dataset.split]
+        if self.config.dataset.split == 'val':
+            total_size = len(self.dataset['train'])
+            val_size = int(total_size * 0.1)  # follow TALL-masks
+            val_size = min(val_size, 5000)  # follow TALL-masks
+            train_size = total_size - val_size
+            lengths = [train_size, val_size]
+            trainset, valset = torch.utils.data.random_split(
+                self.dataset['train'],
+                lengths,
+                generator=torch.Generator().manual_seed(0),
+            )
+            return valset
+        else:
+            return self.dataset[self.config.dataset.split]
 
     @property
     def test_loader(self):

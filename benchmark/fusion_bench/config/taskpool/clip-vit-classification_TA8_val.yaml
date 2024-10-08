@@ -1,0 +1,48 @@
+type: clip_vit_classification
+name: clip-vit-classification_TA8_val
+
+dataset_type: huggingface_image_classification
+tasks:
+  - name: sun397
+    dataset:
+      name: tanganke/sun397
+      split: val
+  - name: stanford_cars
+    dataset:
+      name: tanganke/stanford_cars
+      split: val
+  - name: resisc45
+    dataset:
+      name: tanganke/resisc45
+      split: val
+  - name: eurosat
+    dataset:
+      name: tanganke/eurosat
+      split: val
+  - name: svhn
+    dataset:
+      type: instantiate
+      name: svhn
+      object: 
+        _target_: datasets.load_dataset
+        _args_:
+          - svhn
+          - cropped_digits
+        split: val
+  - name: gtsrb
+    dataset:
+      name: tanganke/gtsrb
+      split: val
+  - name: mnist
+    dataset:
+      name: mnist
+      split: val
+  - name: dtd
+    dataset:
+      name: tanganke/dtd
+      split: val
+
+clip_model: openai/clip-vit-base-patch32
+batch_size: 128
+num_workers: 16
+fast_dev_run: ${fast_dev_run}
