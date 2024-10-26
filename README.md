@@ -1,1 +1,1 @@
-# Multi-Model Compression
+# Shuffle & Superpose (SnS)
