@@ -121,6 +121,30 @@ def state_dict_sub(a: StateDictType, b: StateDictType, strict: bool = True, devi
                 diff[k] = diff[k].to(device, non_blocking=True)
     return diff
 
+def state_dict_l1_norm(a: StateDictType, b: StateDictType):
+    """
+    Returns the per-layer L1 norm of the difference between two state dicts.
+
+    Args:
+        a (Dict): The first state dict.
+        b (Dict): The second state dict.
+
+    Returns:
+        float: The L1 norm of the difference between the two state dicts.
+    """
+    diff = state_dict_sub(a, b)
+    abs_diff = {key: diff[key].abs() for key in diff}
+    return abs_diff
+
+def state_dict_binary_mask(a: StateDictType, b: StateDictType):
+    """
+    Returns the binary mask of elements in a that are greater than elements in b.
+    """
+    mask = OrderedDict()
+    for key in a:
+        mask[key] = (a[key] > b[key]).float()
+    return mask
+
 
 def state_dict_add(a: StateDictType, b: StateDictType, strict: bool = True, device=None):
     """
@@ -170,6 +194,22 @@ def state_dict_mul(state_dict: StateDictType, scalar: float):
     for k in state_dict:
         diff[k] = scalar * state_dict[k]
     return diff
+
+def state_dict_hadmard_product(a: StateDictType, b: StateDictType):
+    """
+    Returns the Hadamard product of two state dicts.
+
+    Args:
+        a (Dict): The first state dict.
+        b (Dict): The second state dict.
+
+    Returns:
+        Dict: The Hadamard product of the two state dicts.
+    """
+    ans = OrderedDict()
+    for key in a:
+        ans[key] = a[key] * b[key]
+    return ans
 
 
 def state_dict_power(state_dict: Dict[str, Tensor], p: float):

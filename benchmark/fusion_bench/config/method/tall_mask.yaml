@@ -1,0 +1,7 @@
+name: tall_mask
+tall_mask_lambda: 0.6
+target_layer: mlp_w^attn_w # weights for all mlp and attn layers
+debug: 0
+verbose: 0
+# path to save/load the model
+model_path: null

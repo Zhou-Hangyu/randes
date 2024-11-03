@@ -52,6 +52,7 @@ class AlgorithmFactory:
         "superposed_task_arithmetic": ".model_superposition.SuperposedTaskArithmeticAlgorithm",
         "superposed_task_arithmetic_lora": ".model_superposition.SuperposedTaskArithmeticLoRAAlgorithm",
         "superposed_model_soup": ".model_superposition.SuperposedModelSoupAlgorithm",
+        "tall_mask": ".model_superposition.TallMaskTaskArithmeticAlgorithm",
     }
 
     @staticmethod

@@ -18,6 +18,9 @@ from fusion_bench.utils.state_dict_arithmetic import (
     state_dict_sub,
     state_dict_avg,
     state_dict_sum,
+    state_dict_l1_norm,
+    state_dict_binary_mask,
+    state_dict_hadmard_product
 )
 from fusion_bench.utils.parameters import count_parameters
 
@@ -967,45 +970,35 @@ class SuperposedTaskArithmeticLoRAAlgorithm(
 
 
 def generate_task_masks(
-    tv_flat_checks: torch.Tensor,
-    flat_ft: torch.Tensor,
-    flat_ptm: torch.Tensor,
-    tv = None,
+    multi_task_vector: OrderedDict,
+    ft_task_vector: OrderedDict,
+    pretrained_task_vector: OrderedDict,
     tall_mask_lambda: float = 1.0,
-) -> torch.Tensor:
-    """
+) -> OrderedDict:
+    """ Adopted from https://github.com/nik-dim/tall_masks/tree/master.
     Generate task-specific TALL masks
     TALL masks are generated as: mask_t = |theta_0 - theta_t| > |theta_mt - theta_t| * lambda
 
     Args:
-        tv_flat_checks: individual task vectors
-        flat_ft: individual theta_t (fine-tuned weights)
-        flat_ptm: theta_0 (pre-trained weight)
-        tv: multi-task vector
+        multi_task_vector: multi-task vector
+        ft_task_vector: individual theta_t (fine-tuned weights)
+        pretrained_task_vector: theta_0 (pre-trained weight)
         tall_mask_lambda: hyper-parameter lambda for generating TALL masks
     Returns:
-        final_mask: generated TALL masks with the given lambda, in shape (n_task, n_parameter)
+        final_mask: generated TALL masks with the given lambda
     """
 
     print(f"Generating TALL masks.")
 
-    if tv is None:
-        tv = tv_flat_checks.sum(0)
-
-    flat_multi = flat_ptm + tv
-
-    original_shape = flat_ft.shape
+    theta_mt = state_dict_add(pretrained_task_vector, multi_task_vector)
 
     # generate masks by comparing the l1 distance between |theta_0 - theta_t| and |theta_mt - theta_t|
-    diff_pt_ft = (flat_ptm - flat_ft).abs()
-    diff_multi_ft = (flat_multi - flat_ft).abs()
+    diff_pt_ft = state_dict_l1_norm(pretrained_task_vector, ft_task_vector)
+    diff_multi_ft = state_dict_l1_norm(multi_task_vector, ft_task_vector)
     # compare the l1 distance, scaled with hyper-parameter lambda
-    mask = diff_pt_ft > diff_multi_ft * tall_mask_lambda
-
-    final_mask = mask.squeeze() if original_shape == tv_flat_checks.squeeze().shape else mask
-
-    print(
-        f"Average sparsity for the mask with tall_mask_lambda of {tall_mask_lambda}: {final_mask.float().mean():.4f}"
+    final_mask = state_dict_binary_mask(
+        diff_pt_ft,
+        state_dict_mul(diff_multi_ft, tall_mask_lambda),
     )
     return final_mask
 
@@ -1022,7 +1015,6 @@ class TallMaskTaskArithmeticAlgorithm(
         with self.profile("load model"):
             pretrained_model = modelpool.load_model("_pretrained_")
 
-        # Calculate the task vector superposition
         task_vectors = {}
         models = {}
         for model_name in modelpool.model_names:
@@ -1040,73 +1032,23 @@ class TallMaskTaskArithmeticAlgorithm(
         multi_task_vector = state_dict_sum(list(task_vectors.values()))
 
         tall_masks = {model: {} for model in modelpool.model_names}
+
+        for model_name in modelpool.model_names:
+            tall_mask = generate_task_masks(
+                multi_task_vector,
+                task_vectors[model_name],
+                pretrained_model.state_dict(keep_vars=True),
+                tall_mask_lambda=self.config.tall_mask_lambda,
+            )
+            tall_masks[model_name] = tall_mask
         
-
-        # construct tall mask
-        # tall_masks = {}
-        # for tall_mask_lambda in [0.2, 0.3, 0.4, 0.5, 0.6]:
-
-#         def generate_task_masks(
-#     tv_flat_checks: torch.Tensor,
-#     flat_ft: torch.Tensor,
-#     flat_ptm: torch.Tensor,
-#     tv: Optional[torch.Tensor] = None,
-#     tall_mask_lambda: float = 1.0,
-# ) 
-
-
-
-
-
-
         with self.profile("compress and retrieve"):
-            retrieved_task_vectors, metadata = self._compress_and_retrieve(deepcopy(task_vectors), mode="superposed_task_arithmetic")
-        with self.profile("retrieve models"):
             for model_name in modelpool.model_names:
-                retrieved_task_vector = state_dict_mul(retrieved_task_vectors[model_name], self.config.scaling_factor)
+                retrieved_task_vector = state_dict_hadmard_product(tall_masks[model_name], multi_task_vector)
                 retrieved_state_dict = state_dict_add(pretrained_model.state_dict(keep_vars=True), retrieved_task_vector)
                 retrieved_model = deepcopy(pretrained_model)
-                # FIXME: for 'all' mode
-                for k, v in retrieved_state_dict.items():
-                    if v.shape[0] == 1:
-                        retrieved_state_dict[k] = v.squeeze(0)
                 retrieved_model.load_state_dict(retrieved_state_dict)
                 models[model_name] = retrieved_model
 
-                if self.config.debug >= 1:
-                    with self.profile("metadata"):
-                        model = modelpool.load_model(model_name)
-                        if torch.cuda.is_available():
-                            retrieved_state_dict = {k: v.cuda() for k, v in retrieved_state_dict.items()}
-                            retrieved_task_vectors[model_name] = {k: v.cuda() for k, v in retrieved_task_vectors[model_name].items()}
-                            task_vectors[model_name] = {k: v.cuda() for k, v in task_vectors[model_name].items()}
-                            model_state_dict = {k: v.cuda() for k, v in model.state_dict(keep_vars=True).items()}
-                        # focus on the superposition retrieval performance on the target layers
-                        target_layers = metadata['target_layers']
-                        metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name], target_layers)
-                        metadata['task_vector_svd_subspace_similarities'][model_name] = self._compute_svd_subspace_similarities(
-                            task_vectors[model_name], retrieved_task_vectors[model_name], target_layers
-                        )
-                        # overall retrieval performance
-                        metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, model_state_dict)
-                        metadata['model_svd_subspace_similarities'][model_name] = self._compute_svd_subspace_similarities(
-                            model_state_dict, retrieved_state_dict
-                        )
-                        # delete the cuda tensors  
-                        del retrieved_state_dict, retrieved_task_vectors[model_name], task_vectors[model_name], model_state_dict      
-
-        with self.profile("metadata"):
-            if self.config.debug >= 0:
-                metadata['trainable_param_count_pretrained_model'], metadata['active_param_count_pretrained_model'] = count_parameters(pretrained_model)
-                metadata['trainable_param_count_retrieved_model'], metadata['active_param_count_retrieved_model'] = count_parameters(models[modelpool.model_names[0]])
-                metadata['nonzero_parameter_count'] += metadata['active_param_count_pretrained_model']
-                metadata['total_gb_retrieved'] += metadata['total_gb_original']
-                print(f"Total storage (Gbs) for retrieval and original: {metadata['total_gb_retrieved']} | {metadata['total_gb_original']}")
-        
-        if self.config.model_path is not None:
-            os.makedirs(os.path.dirname(self.config.model_path), exist_ok=True)
-            torch.save(models, self.config.model_path)
-
-
         self.print_profile_summary()
-        return {"models": models, "metadata": metadata}
+        return {"models": models, "metadata": None}
