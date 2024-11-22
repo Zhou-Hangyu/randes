@@ -12,3 +12,6 @@
 
 experimental_scripts
 outputs
+benchmark/tall_masks/~data
+benchmark/tall_masks/*checkpoints
+ipynb_checkpoints
