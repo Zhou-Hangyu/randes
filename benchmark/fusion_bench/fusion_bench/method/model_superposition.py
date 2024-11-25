@@ -505,9 +505,9 @@ class SuperposedAlgorithmBase(
 
         # for analysis purposes
         if self.config.debug >= 2:
-            test_models = models[:1]
-            target_layers_old = {model: OrderedDict() for model in models}
-            target_layers_new = {model: {model: OrderedDict() for model in models} for model in test_models}
+            test_models = models[:2]
+            layers_old = {model: OrderedDict() for model in models}
+            layers_new = {model: {model: OrderedDict() for model in models} for model in test_models}
 
         # compress
         for layer_idx, layer in enumerate(layers):
@@ -522,14 +522,18 @@ class SuperposedAlgorithmBase(
                     compressed_layer = absorber[layer]
                 else:
                     for model in models:
+                        layers_old[model][layer] = deepcopy(state_dicts[model][layer])
                         if compressed_layer is None:
                             compressed_layer = deepcopy(state_dicts[model][layer])
                         else:
                             compressed_layer += deepcopy(state_dicts[model][layer])
+                    for retrieval_model in test_models:
+                        for model in models:
+                            layers_new[retrieval_model][model][layer] = deepcopy(state_dicts[model][layer])
             else:
                 if self.config.debug >= 2:
                     for model in models:
-                        target_layers_old[model][layer] = state_dicts[model][layer]
+                        layers_old[model][layer] = deepcopy(state_dicts[model][layer])
                 if self.config.mode == "random_binary_diagonal_matrix":
                     for model_idx, model in enumerate(models):
                         if self.config.different_across_layers:
@@ -550,7 +554,7 @@ class SuperposedAlgorithmBase(
                     if self.config.debug >= 2:
                         for retrieval_model in test_models:
                             for model in models:
-                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] * compression_context[model][layer] * retrieval_context[retrieval_model][layer]
+                                layers_new[retrieval_model][model][layer] = state_dicts[model][layer] * compression_context[model][layer] * retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "random_rotation_matrix":
                     for model_idx, model in enumerate(models):
                         if self.config.different_across_layers:
@@ -567,7 +571,7 @@ class SuperposedAlgorithmBase(
                     if self.config.debug >= 2:
                         for retrieval_model in test_models:
                             for model in models:
-                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
+                                layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "random_dense_matrix":
                     for model_idx, model in enumerate(models):
                         if self.config.different_across_layers:
@@ -587,7 +591,7 @@ class SuperposedAlgorithmBase(
                     if self.config.debug >= 2:
                         for retrieval_model in test_models:
                             for model in models:
-                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
+                                layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "random_diagonal_matrix":
                     for model_idx, model in enumerate(models):
                         if self.config.different_across_layers:
@@ -607,7 +611,7 @@ class SuperposedAlgorithmBase(
                     if self.config.debug >= 2:
                         for retrieval_model in test_models:
                             for model in models:
-                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] * compression_context[model][layer] * retrieval_context[retrieval_model][layer]
+                                layers_new[retrieval_model][model][layer] = state_dicts[model][layer] * compression_context[model][layer] * retrieval_context[retrieval_model][layer]
                 elif self.config.mode == "identity_matrix":
                     for model_idx, model in enumerate(models):
                         context = torch.eye(shape[-1])
@@ -620,7 +624,7 @@ class SuperposedAlgorithmBase(
                     if self.config.debug >= 2:
                         for retrieval_model in test_models:
                             for model in models:
-                                target_layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
+                                layers_new[retrieval_model][model][layer] = state_dicts[model][layer] @ compression_context[model][layer] @ retrieval_context[retrieval_model][layer]
                 else:
                     raise ValueError(f"Unsupported mode: {self.config.mode}")
             
@@ -711,13 +715,13 @@ class SuperposedAlgorithmBase(
         # metadata
         if self.config.debug >= 2:
             if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "random_dense_matrix", "random_diagonal_matrix", "identity_matrix"]:
-                target_layers = list(target_layers_old[models[0]].keys())
-                target_layers_old_flattened = [torch.cat([target_layers_old[model][layer].flatten() for layer in target_layers]) for model in models]
-                metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(target_layers_old_flattened).tolist()
-                metadata['target_layer_vector_dim'] = target_layers_old_flattened[0].shape[0]
+                layers = list(layers_old[models[0]].keys())
+                layers_old_flattened = [torch.cat([layers_old[model][layer].flatten() for layer in layers]) for model in models]
+                metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(layers_old_flattened).tolist()
+                metadata['task_vector_dim'] = layers_old_flattened[0].shape[0]
                 for retrieval_model in test_models:
-                    target_layers_new_flattened = [torch.cat([target_layers_new[retrieval_model][model][layer].flatten() for layer in target_layers]) for model in models]
-                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(target_layers_new_flattened).tolist()
+                    layers_new_flattened = [torch.cat([layers_new[retrieval_model][model][layer].flatten() for layer in layers]) for model in models]
+                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(layers_new_flattened).tolist()
         if self.config.debug >= 0:
             metadata['nonzero_parameter_count'] = nonzero_param_count.item() if isinstance(nonzero_param_count, torch.Tensor) else nonzero_param_count
             metadata['nonzero_param_count_context'] = nonzero_param_count_context.item() if isinstance(nonzero_param_count_context, torch.Tensor) else nonzero_param_count_context
@@ -776,11 +780,10 @@ class SuperposedTaskArithmeticAlgorithm(
                             retrieved_task_vectors[model_name] = {k: v.cuda() for k, v in retrieved_task_vectors[model_name].items()}
                             task_vectors[model_name] = {k: v.cuda() for k, v in task_vectors[model_name].items()}
                             model_state_dict = {k: v.cuda() for k, v in model.state_dict(keep_vars=True).items()}
-                        # focus on the superposition retrieval performance on the target layers
-                        target_layers = metadata['target_layers']
-                        metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name], target_layers)
+                        # target_layers = metadata['target_layers']
+                        metadata['task_vector_retrieval_similarity'][model_name] = compare_models(retrieved_task_vectors[model_name], task_vectors[model_name])
                         metadata['task_vector_svd_subspace_similarities'][model_name] = self._compute_svd_subspace_similarities(
-                            task_vectors[model_name], retrieved_task_vectors[model_name], target_layers
+                            task_vectors[model_name], retrieved_task_vectors[model_name]
                         )
                         # overall retrieval performance
                         metadata['model_retrieval_similarity'][model_name] = compare_models(retrieved_state_dict, model_state_dict)
