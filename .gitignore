@@ -15,4 +15,5 @@ outputs
 benchmark/tall_masks/~data
 benchmark/tall_masks/*checkpoints
 benchmark/tall_masks/results
+benchmark/tall_masks/tall_tall_masks
 ipynb_checkpoints

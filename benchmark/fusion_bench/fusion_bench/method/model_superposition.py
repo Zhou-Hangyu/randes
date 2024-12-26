@@ -399,11 +399,12 @@ class SuperposedAlgorithmBase(
 
         # for analysis purposes
         if self.config.debug >= 2:
-            test_models = models[:2]
+            test_models = models
+            # test_models = models[:2]
             # layers_old = {model: OrderedDict() for model in models}
             layers_old = {model: deepcopy(state_dicts[model]) for model in models}
             tv_new = {model: {model: OrderedDict() for model in models} for model in test_models}
-            layers_new = {model: {model: OrderedDict() for model in models} for model in test_models}
+            # layers_new = {model: {model: OrderedDict() for model in models} for model in test_models}
 
         # Shift the layers
         # TODO: make this more robust to other models.
@@ -561,7 +562,9 @@ class SuperposedAlgorithmBase(
                         else:
                             compressed_layer += state_dicts[model][layer] * context
                         if self.config.debug >= 2:
-                            unmerged_task_vectors[model][layer] = unmerged_task_vectors[model][layer] * context
+                            # hadamard product is not linear, convert it back to diagonal matrix and apply matrix multiplication
+                            context_diag = torch.diag(context.squeeze())
+                            unmerged_task_vectors[model][layer] = unmerged_task_vectors[model][layer] @ context_diag
                     # if self.config.debug >= 2:
                     #     for retrieval_model in test_models:
                     #         for model in models:
@@ -696,14 +699,19 @@ class SuperposedAlgorithmBase(
                             retrieval_models[model][layer] = compressed_layers[layer] @ retrieval_context[model][layer]
                         if self.config.debug >= 2 and model in test_models:
                             if retrieval_context[model][layer].shape[0] == 1:
+                                retrieval_context_diag = torch.diag(retrieval_context[model][layer].squeeze())
                                 for m in models:
-                                    tv_new[model][m][layer] = tv_new[model][m][layer] * retrieval_context[model][layer]
+                                    tv_new[model][m][layer] = tv_new[model][m][layer] @ retrieval_context_diag
                             else:
                                 for m in models:
                                     tv_new[model][m][layer] = tv_new[model][m][layer] @ retrieval_context[model][layer]
                 else:
                     raise ValueError(f"Unsupported mode: {self.config.mode}")
-
+        # for model in test_models:
+        #     # print(retrieval_context[model]['vision_model.encoder.layers.4.self_attn.q_proj.weight'])
+        # #     print('a')
+        #     print(tv_new[model][models[3]]['vision_model.encoder.layers.4.self_attn.q_proj.weight'])
+        
         # Shift the layers back
         if self.config.shift_layers != 0:
             if self.config.shift_layers == -1: # random shuffling
@@ -721,7 +729,9 @@ class SuperposedAlgorithmBase(
                 if self.config.debug >= 2:
                     tv_new = temp_tv_new
             else: # TODO: check the correctness of this mode
-                raise NotImplementedError("Shift back mode not implemented yet. No tv_new support yet.")
+                # raise NotImplementedError("Shift back mode not implemented yet. No tv_new support yet.")
+                if self.config.debug >= 2:
+                    temp_tv_new = deepcopy(tv_new)
                 temp_retrieval_models = deepcopy(retrieval_models)
                 for model_idx, model in enumerate(models):
                     for layer_idx, layer in enumerate(layers):
@@ -747,9 +757,19 @@ class SuperposedAlgorithmBase(
                                 new_layer_parts.append(part)
                         new_layer = '.'.join(new_layer_parts)
                         temp_retrieval_models[model][new_layer] = retrieval_models[model][layer]
+                        if self.config.debug >= 2 and model in test_models:
+                            for m in models:
+                                temp_tv_new[model][m][new_layer] = tv_new[model][m][layer]
                 retrieval_models = temp_retrieval_models
+                if self.config.debug >= 2:
+                    tv_new = temp_tv_new
 
 
+        # for model in test_models:
+        #     # print(retrieval_context[model]['vision_model.encoder.layers.4.self_attn.q_proj.weight'])
+        # #     print('a')
+        #     print(tv_new[model][models[3]]['vision_model.encoder.layers.4.self_attn.q_proj.weight'])
+        
         # metadata
         if self.config.debug >= 2:
             if self.config.mode in ["random_binary_diagonal_matrix", "random_rotation_matrix", "random_dense_matrix", "random_diagonal_matrix", "identity_matrix"]:
@@ -758,10 +778,16 @@ class SuperposedAlgorithmBase(
                 metadata['pairwise_cosine_similarity_matrix_before'] = pairwise_cosine_similarity_matrix(layers_old_flattened).tolist()
                 metadata['task_vector_dim'] = layers_old_flattened[0].shape[0]
                 # layers_new = deepcopy(retrieval_models)
+                rms = []
                 for retrieval_model in test_models:
+                    print(f"Retrieval model: {retrieval_model}")
                     layers_new_flattened = [torch.cat([tv_new[retrieval_model][model][layer].flatten() for layer in layers]) for model in models]
+                    rms.append(layers_new_flattened)
+                    # print(layers_new_flattened[0][:50])
                     # layers_new_flattened = [torch.cat([layers_new[retrieval_model][layer].flatten() for layer in layers]) for model in models]
-                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pairwise_cosine_similarity_matrix(layers_new_flattened).tolist()
+                    pcsm = pairwise_cosine_similarity_matrix(layers_new_flattened).tolist()
+                    print(pcsm)
+                    metadata[f'pairwise_cosine_similarity_matrix_after_{retrieval_model}'] = pcsm
         if self.config.debug >= 0:
             metadata['nonzero_parameter_count'] = nonzero_param_count.item() if isinstance(nonzero_param_count, torch.Tensor) else nonzero_param_count
             metadata['nonzero_param_count_context'] = nonzero_param_count_context.item() if isinstance(nonzero_param_count_context, torch.Tensor) else nonzero_param_count_context
