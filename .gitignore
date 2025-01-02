@@ -10,11 +10,14 @@
 *.ipynb_checkpoints
 *__pycache__
 *.egg-info
+benchmark/.vscode
 
 experimental_scripts
 outputs
-benchmark/tall_masks/~data
-benchmark/tall_masks/*checkpoints
-benchmark/tall_masks/results
-benchmark/tall_masks/tall_tall_masks
+# benchmark/tall_masks/~data
+# benchmark/tall_masks/*checkpoints
+# benchmark/tall_masks/results
+# benchmark/tall_masks/tall_tall_masks
+benchmark/tall_masks
+benchmark/fusion_bench
 ipynb_checkpoints
