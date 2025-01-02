@@ -9,6 +9,7 @@
 *.out
 *.ipynb_checkpoints
 *__pycache__
+*.egg-info
 
 experimental_scripts
 outputs
