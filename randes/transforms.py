@@ -175,11 +175,12 @@ class RandomColumnSignFlip(RandTransforms):
         for layer_name in target_layers:
             np.random.seed(int(seed))
             shape = delta[layer_name].shape
-            sign_mask = (
-                np.random.binomial(n=1, p=0.5, size=(1, shape[-1])) * 2 - 1
-            )  # -1 or 1
-            sign_mask = torch.from_numpy(sign_mask.astype(np.float32))
-            delta[layer_name] = delta[layer_name] * sign_mask
+            if len(shape) == 1:
+                sign_mask = np.random.binomial(n=1, p=0.5, size=shape[-1]) * 2 - 1
+            else:
+                sign_mask = np.random.binomial(n=1, p=0.5, size=(1, shape[-1])) * 2 - 1
+            sign_mask = torch.from_numpy(sign_mask.astype(np.float32)).to(delta[layer_name].device)
+            delta[layer_name].mul_(sign_mask)
         return delta
 
     def reverse(self, delta_superposition: OrderedDict, target_layers: list, seed: int):
